@@ -107,14 +107,6 @@ export default function FilesPage() {
   const category = focusedKey ? "all" : readCategory(params.get("category"))
   const order = params.get("order") === "asc" ? "asc" : "desc"
   const effectiveView = category === "all" ? view : "files"
-  const browseKey = JSON.stringify([
-    storageId,
-    prefix,
-    effectiveView,
-    focusedKey,
-    category,
-    order,
-  ])
   const [storagePage, setStoragePage] = useState({ key: "", index: 0 })
   const objects = useQuery({
     queryKey: [
@@ -137,17 +129,22 @@ export default function FilesPage() {
     staleTime: 60_000,
     gcTime: 60_000,
   })
-  const sorted = useMemo(
-    () => sortDirectory(objects.data ?? [], order),
-    [objects.data, order],
-  )
-  const filtered = useMemo(
-    () =>
+  const filtered = useMemo(() => {
+    const items = objects.data ?? []
+    const matches =
       category === "all"
-        ? sorted
-        : sorted.filter((entry) => entry.category === category),
-    [sorted, category],
-  )
+        ? items
+        : items.filter((entry) => entry.category === category)
+    return sortDirectory(matches, order)
+  }, [objects.data, category, order])
+  const browseKey = JSON.stringify([
+    storageId,
+    prefix,
+    effectiveView,
+    focusedKey,
+    category,
+    order,
+  ])
   const pageCount = Math.ceil(filtered.length / PAGE_SIZE)
   const currentPage =
     storagePage.key === browseKey
