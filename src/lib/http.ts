@@ -18,8 +18,13 @@ export const apiFetch = createApiFetch({
 export class ApiError extends Error {
   status: number
   code?: string
-  constructor(status: number, message: string, code?: string) {
-    super(message)
+  constructor(status: number, message?: string, code?: string) {
+    super(
+      message ||
+        (status === 413
+          ? "单次请求过大（413），请检查网关和服务端的大小限制"
+          : `请求失败（${status}）`),
+    )
     this.status = status
     this.code = code
   }
@@ -40,11 +45,7 @@ export async function request<T>(
       message?: string
       code?: string
     }
-    throw new ApiError(
-      response.status,
-      data.message || `请求失败（${response.status}）`,
-      data.code,
-    )
+    throw new ApiError(response.status, data.message, data.code)
   }
   return response.status === 204
     ? (undefined as T)

@@ -12,6 +12,19 @@ export const uploads = {
   "已停止，重试将重新上传": "Stopped; retry uploads the whole file",
   "重新上传 {0}": "Upload {0} again",
   正在上传: "Uploading",
+  正在切换到分片上传: "Switching to multipart upload",
+  上传任务不匹配: "The upload task does not match the original task",
+  "文件未超过一片，无法进一步拆分":
+    "The file already fits in one part and cannot be split further.",
+  "云端拒绝过大的普通上传请求，请使用分片上传":
+    "The storage provider rejected the whole file. Use multipart upload.",
+  上传超时: "Upload timed out",
+  网络连接中断: "Network connection interrupted",
+  等待云端确认: "Waiting for cloud confirmation",
+  "单次请求过大（413），请检查网关和服务端的大小限制":
+    "The request is too large (413). Check the gateway and server request size limits.",
+  "文件内容与声明摘要不一致，请取消任务并重新上传":
+    "The file does not match the original checksums. Cancel the task and upload the original file again.",
 
   没有上传的任务: "No upload tasks",
   当前筛选下没有上传任务: "No upload tasks match this filter",

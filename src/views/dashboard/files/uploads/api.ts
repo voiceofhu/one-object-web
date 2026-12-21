@@ -1,5 +1,14 @@
 import { uploadPart } from "./upload-part"
+import {
+  type Device,
+  deviceConcurrency,
+  partScheduler,
+  recordTransfer,
+  rememberSingleRejection,
+  singleBudget,
+} from "./upload-scheduling"
 import { ApiError, json, request } from "@/lib/http"
+
 export type Upload = {
   id: string
   method?: "single" | "multipart"
@@ -13,7 +22,7 @@ export type Upload = {
 }
 export type UploadState = {
   upload: Upload
-  parts: { part_number: number; sha256: string; size: number }[]
+  parts: { part_number: number; sha256: string; size: number; etag?: string }[]
 }
 export const listUploads = (signal?: AbortSignal) =>
   request<{ items: Upload[] }>("/api/uploads", { signal })
@@ -30,76 +39,61 @@ export async function uploadFile(
   stage?: (label: string) => void,
   instant?: () => void,
   prefix?: string,
+  onTask?: (upload: Upload) => void,
 ) {
   if (!file.size) throw new Error("请选择非空文件")
-  const policy = id
-    ? undefined
-    : await request<UploadPolicy>("/api/uploads/policy", { signal })
-  const partSize = policy ? selectPartSize(file.size, policy) : undefined
-  let hashes: string[] | undefined
-  if (!id) {
+  let state: UploadState
+  if (id) {
+    stage?.("读取上传任务")
+    state = await getUpload(id, signal)
+  } else {
+    const policy = await request<UploadPolicy>("/api/uploads/policy", {
+      signal,
+    })
+    const partSize = selectPartSize(file.size, policy)
     stage?.("校验文件")
-    hashes = []
-    for (let offset = 0; offset < file.size; offset += partSize!) {
-      signal.throwIfAborted()
-      hashes.push(await hashChunk(file.slice(offset, offset + partSize!)))
-      stage?.(
-        `校验 ${Math.round((Math.min(offset + partSize!, file.size) / file.size) * 100)}%`,
-      )
-    }
+    const hashes = await hashParts(file, partSize, signal, stage)
+    stage?.("检查秒传并准备上传")
     signal.throwIfAborted()
+    state = await request<UploadState>("/api/uploads", {
+      ...json({
+        storage_id: storageId,
+        single: shouldUseSingleUpload(file.size, policy, partSize),
+        prefix,
+        part_size: partSize,
+        hashes,
+        original_filename: file.name,
+        file_size: file.size,
+        mime_type: file.type || "application/octet-stream",
+      }),
+      signal,
+    })
   }
-  stage?.(id ? "读取上传任务" : "检查秒传并准备上传")
-  const state = id
-    ? await getUpload(id, signal)
-    : await request<UploadState>("/api/uploads", {
-        ...json({
-          storage_id: storageId,
-          single: shouldUseSingleUpload(file.size, policy),
-          prefix,
-          part_size: partSize,
-          hashes,
-          original_filename: file.name,
-          file_size: file.size,
-          mime_type: file.type || "application/octet-stream",
-        }),
-        signal,
-      })
-  const upload = state.upload
+  let upload = state.upload
+  if (id && upload.id !== id) throw new Error("上传任务不匹配")
+  onTask?.(upload)
   if (!id && upload.status === "completed") {
     progress(upload.id, 100)
     instant?.()
     return upload.id
   }
   progress(upload.id, 0)
-  if (upload.original_filename !== file.name || upload.file_size !== file.size)
-    throw new Error("请选择与上传任务名称、大小一致的原文件")
-  if (upload.status !== "initiated" && upload.status !== "completed")
-    throw new Error("上传任务已结束，请重新上传")
+  checkUpload(file, upload)
   if (upload.method === "single") {
     if (id) {
-      for (const previous of state.parts) {
-        const chunk = file.slice(
-          (previous.part_number - 1) * upload.part_size,
-          Math.min(previous.part_number * upload.part_size, file.size),
-        )
-        if (
-          chunk.size !== previous.size ||
-          (await hashChunk(chunk)) !== previous.sha256
-        ) {
-          throw new Error("文件内容与声明摘要不一致，请取消任务并重新上传")
-        }
-      }
+      stage?.("校验文件")
+      await verifyParts(file, state, signal)
     }
     if (upload.status === "completed") {
       progress(upload.id, 100)
       return upload.id
     }
-    stage?.("正在上传")
-    let lastPercent = -1
-    await retryUpload(
-      () =>
-        uploadPart(
+    const started = performance.now()
+    try {
+      await retryUpload(() => {
+        stage?.("正在上传")
+        let lastPercent = -1
+        return uploadPart(
           `/api/uploads/${upload.id}/content`,
           file,
           signal,
@@ -111,31 +105,55 @@ export async function uploadFile(
           },
           () => stage?.("等待云端确认"),
           610_000,
-        ),
-      signal,
-    )
+        )
+      }, signal)
+      recordTransfer(file.size, started)
+      progress(upload.id, 100)
+      return upload.id
+    } catch (error) {
+      signal.throwIfAborted()
+      if (
+        !(error instanceof ApiError) ||
+        error.status !== 413 ||
+        upload.total_parts <= 1
+      )
+        throw error
+      rememberSingleRejection()
+      stage?.("正在切换到分片上传")
+      progress(upload.id, 0)
+      signal.throwIfAborted()
+      // Single-task parts are declarations, not confirmed cloud parts.
+      state = await request<UploadState>(
+        `/api/uploads/${upload.id}/multipart`,
+        {
+          method: "POST",
+          signal,
+        },
+      )
+      checkUpload(file, state.upload)
+      if (
+        state.upload.id !== upload.id ||
+        state.upload.storage_id !== upload.storage_id ||
+        state.upload.part_size !== upload.part_size ||
+        (state.upload.method !== "multipart" &&
+          state.upload.status !== "completed")
+      )
+        throw new Error("上传任务不匹配")
+      upload = state.upload
+      onTask?.(upload)
+    }
+  }
+  // An empty ETag only describes the original bytes, not an uploaded part.
+  if (upload.method === "multipart")
+    state.parts = state.parts.filter((part) => part.etag !== "")
+  if (state.parts.length) stage?.("校验已上传分片")
+  const confirmed = await verifyParts(file, state, signal)
+  if (upload.status === "completed") {
     progress(upload.id, 100)
     return upload.id
   }
-  const confirmed = new Map(state.parts.map((part) => [part.part_number, part]))
-  stage?.("校验已上传分片")
-  for (const previous of state.parts) {
-    signal.throwIfAborted()
-    if (previous.part_number < 1 || previous.part_number > upload.total_parts)
-      throw new Error("上传分片信息无效")
-    const chunk = file.slice(
-      (previous.part_number - 1) * upload.part_size,
-      Math.min(previous.part_number * upload.part_size, file.size),
-    )
-    if (
-      chunk.size !== previous.size ||
-      (await hashChunk(chunk)) !== previous.sha256
-    )
-      throw new Error("已上传分片与所选文件不一致，请取消任务并重新上传")
-  }
-  if (upload.status === "completed" && confirmed.size !== upload.total_parts)
-    throw new Error("已完成文件缺少校验信息")
-  let doneBytes = state.parts.reduce((sum, part) => sum + part.size, 0)
+  const previousBytes = state.parts.reduce((sum, part) => sum + part.size, 0)
+  let doneBytes = previousBytes
   let doneParts = confirmed.size
   // Bytes handed to the network by in-flight parts; reset when a part is retried.
   const inflight = new Map<number, number>()
@@ -155,30 +173,35 @@ export async function uploadFile(
   // Parallel parts hide the per-part server→provider hop; one failure stops the rest.
   const failure = new AbortController()
   const partSignal = AbortSignal.any([signal, failure.signal])
+  const scheduler = partScheduler(upload.part_size)
   const sendPart = async (number: number) => {
     const chunk = file.slice(
       (number - 1) * upload.part_size,
       Math.min(number * upload.part_size, file.size),
     )
-    await retryUpload(() => {
+    const attempt = async () => {
       inflight.set(number, 0)
       report()
-      return uploadPart(
-        `/api/uploads/${upload.id}/parts/${number}`,
-        chunk,
-        partSignal,
-        (sent) => {
-          inflight.set(number, sent)
-          report()
-        },
-        () => {},
-      )
-    }, partSignal)
-    inflight.delete(number)
-    doneBytes += chunk.size
+      try {
+        await uploadPart(
+          `/api/uploads/${upload.id}/parts/${number}`,
+          chunk,
+          partSignal,
+          (sent) => {
+            inflight.set(number, sent)
+            report()
+          },
+          () => {},
+        )
+        doneBytes += chunk.size
+      } finally {
+        inflight.delete(number)
+        report()
+      }
+    }
+    await retryUpload(() => scheduler.run(partSignal, attempt), partSignal)
     doneParts++
     stage?.(`传输分片 ${doneParts}/${upload.total_parts}`)
-    report()
   }
   if (pending.length) stage?.(`传输分片 ${doneParts}/${upload.total_parts}`)
   const worker = async () => {
@@ -193,19 +216,15 @@ export async function uploadFile(
       }
     }
   }
+  const started = performance.now()
   const workers = Array.from(
-    { length: Math.min(PART_CONCURRENCY, pending.length) },
+    { length: Math.min(scheduler.concurrency, pending.length) },
     worker,
   )
   const results = await Promise.allSettled(workers)
   signal.throwIfAborted()
   const rejected = results.find((result) => result.status === "rejected")
   if (rejected) throw failure.signal.reason ?? rejected.reason
-  signal.throwIfAborted()
-  if (upload.status === "completed") {
-    progress(upload.id, 100)
-    return upload.id
-  }
   stage?.("正在合并")
   await retryUpload(
     () =>
@@ -215,13 +234,12 @@ export async function uploadFile(
       }),
     signal,
   )
+  recordTransfer(doneBytes - previousBytes, started)
   progress(upload.id, 100)
   return upload.id
 }
 
-const PART_CONCURRENCY = 3
-
-// Only retry idempotent part/complete requests. Creation is never automatically replayed.
+// Only retry idempotent PUTs and completion. Never replay creation automatically.
 async function retryUpload<T>(
   operation: () => Promise<T>,
   signal: AbortSignal,
@@ -234,6 +252,7 @@ async function retryUpload<T>(
       signal.throwIfAborted()
       const retryable =
         error instanceof TypeError ||
+        (error instanceof DOMException && error.name === "TimeoutError") ||
         (error instanceof ApiError &&
           (error.status === 408 || error.status === 429 || error.status >= 500))
       if (!retryable || attempt >= 2) throw error
@@ -268,23 +287,15 @@ export type UploadPolicy = {
 export function selectPartSize(
   fileSize: number,
   policy: UploadPolicy,
-  device: { deviceMemory?: number; hardwareConcurrency?: number } = navigator,
+  device: Device = navigator,
 ) {
   if (fileSize > policy.max_file_size) throw new Error("文件超过上传大小上限")
   const mib = 1024 * 1024
   // Browser hints are approximate; missing hints retain the server default.
+  const capacity = deviceConcurrency(device)
   let preferred = policy.default_part_size
-  if (
-    (device.deviceMemory && device.deviceMemory <= 2) ||
-    (device.hardwareConcurrency && device.hardwareConcurrency <= 2)
-  ) {
-    preferred = 5 * mib
-  } else if (
-    (device.deviceMemory && device.deviceMemory <= 4) ||
-    (device.hardwareConcurrency && device.hardwareConcurrency <= 4)
-  ) {
-    preferred = 8 * mib
-  }
+  if (capacity === 1) preferred = 5 * mib
+  else if (capacity === 2) preferred = 8 * mib
   const required = Math.ceil(fileSize / policy.max_parts)
   if (required > policy.max_part_size)
     throw new Error("文件需要的分片数超过上限")
@@ -292,6 +303,87 @@ export function selectPartSize(
     policy.max_part_size,
     Math.max(policy.min_part_size, preferred, required),
   )
+}
+
+function checkUpload(file: File, upload: Upload) {
+  if (upload.original_filename !== file.name || upload.file_size !== file.size)
+    throw new Error("请选择与上传任务名称、大小一致的原文件")
+  if (upload.status !== "initiated" && upload.status !== "completed")
+    throw new Error("上传任务已结束，请重新上传")
+  if (
+    !Number.isSafeInteger(upload.part_size) ||
+    upload.part_size <= 0 ||
+    upload.total_parts !== Math.ceil(file.size / upload.part_size)
+  )
+    throw new Error("上传分片信息无效")
+}
+
+async function verifyParts(
+  file: File,
+  state: UploadState,
+  signal: AbortSignal,
+) {
+  const { upload, parts } = state
+  const numbers = new Set<number>()
+  for (const { part_number: number } of parts) {
+    if (
+      !Number.isInteger(number) ||
+      number < 1 ||
+      number > upload.total_parts ||
+      numbers.has(number)
+    )
+      throw new Error("上传分片信息无效")
+    numbers.add(number)
+  }
+  if (
+    (upload.method === "single" || upload.status === "completed") &&
+    numbers.size !== upload.total_parts
+  )
+    throw new Error("上传分片信息无效")
+  await hashParts(file, upload.part_size, signal, undefined, state)
+  return numbers
+}
+
+// Limit memory to one or two chunks. Each batch returns hashes in input order,
+// even when a later read finishes first or resumed part numbers are sparse.
+async function hashParts(
+  file: File,
+  partSize: number,
+  signal: AbortSignal,
+  stage?: (label: string) => void,
+  previous?: UploadState,
+) {
+  const count = previous?.parts.length ?? Math.ceil(file.size / partSize)
+  const width = deviceConcurrency() === 3 ? 2 : 1
+  const hashes: string[] = []
+  let lastPercent = -1
+  signal.throwIfAborted()
+  for (let index = 0; index < count; index += width) {
+    const length = Math.min(width, count - index)
+    const batch = Array.from({ length }, async (_, offset) => {
+      const part = previous?.parts[index + offset]
+      const number = part?.part_number ?? index + offset + 1
+      const chunk = file.slice((number - 1) * partSize, number * partSize)
+      const hash = await hashChunk(chunk)
+      if (part && (chunk.size !== part.size || hash !== part.sha256))
+        throw new Error(
+          previous?.upload.method === "single"
+            ? "文件内容与声明摘要不一致，请取消任务并重新上传"
+            : "已上传分片与所选文件不一致，请取消任务并重新上传",
+        )
+      return hash
+    })
+    hashes.push(...(await Promise.all(batch)))
+    signal.throwIfAborted()
+    if (stage) {
+      const end = Math.min(hashes.length * partSize, file.size)
+      const percent = Math.floor((end / file.size) * 100)
+      if (percent !== lastPercent) stage(`校验 ${percent}%`)
+      lastPercent = percent
+      signal.throwIfAborted()
+    }
+  }
+  return hashes
 }
 
 async function hashChunk(chunk: Blob) {
@@ -304,6 +396,14 @@ async function hashChunk(chunk: Blob) {
   ).join("")
 }
 
-export function shouldUseSingleUpload(fileSize: number, policy?: UploadPolicy) {
-  return fileSize < (policy?.multipart_threshold ?? 100_000_000)
+export function shouldUseSingleUpload(
+  fileSize: number,
+  policy?: UploadPolicy,
+  partSize = policy?.default_part_size,
+) {
+  return (
+    fileSize < (policy?.multipart_threshold ?? 100_000_000) &&
+    fileSize <= (policy?.max_single_file_size ?? Infinity) &&
+    (!policy || !partSize || fileSize <= singleBudget(partSize))
+  )
 }

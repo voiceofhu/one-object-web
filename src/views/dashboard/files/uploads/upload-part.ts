@@ -49,13 +49,7 @@ export async function uploadPart<T = unknown>(
       }
       if (xhr.status >= 200 && xhr.status < 300) return resolve(data as T)
       const error = (data ?? {}) as { message?: string; code?: string }
-      reject(
-        new ApiError(
-          xhr.status,
-          error.message || `请求失败（${xhr.status}）`,
-          error.code,
-        ),
-      )
+      reject(new ApiError(xhr.status, error.message, error.code))
     }
     // Network failures surface as TypeError, like fetch, so callers can retry them.
     xhr.onerror = () => {

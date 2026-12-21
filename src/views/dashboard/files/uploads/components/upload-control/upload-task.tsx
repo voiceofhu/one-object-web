@@ -35,23 +35,30 @@ export function UploadTask({
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex min-w-0 items-center gap-2 text-sm">
           <NameTooltip name={entry.name} className="flex-1" />
-          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-            {entry.status === "uploading"
-              ? `${entry.percent}%`
-              : tx(entry.status === "error" ? "上传失败" : entry.label)}
-          </span>
+          {(entry.status !== "uploading" || entry.percent > 0) && (
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+              {entry.status === "uploading"
+                ? `${entry.percent}%`
+                : tx(entry.status === "error" ? "上传失败" : entry.label)}
+            </span>
+          )}
         </div>
         {entry.status === "error" && (
           <p className="text-xs text-destructive break-words">
             {tx(entry.label)}
           </p>
         )}
-        {entry.status === "uploading" && !entry.single && (
-          <UploadProgress
-            value={entry.percent}
-            active
-            label={tx(entry.label)}
-          />
+        {entry.status === "uploading" && (
+          <>
+            <p className="text-xs text-muted-foreground">{tx(entry.label)}</p>
+            {entry.single === false && (
+              <UploadProgress
+                value={entry.percent}
+                active
+                label={tx(entry.label)}
+              />
+            )}
+          </>
         )}
       </div>
       <div className="flex shrink-0 items-center gap-1">

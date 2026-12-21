@@ -38,13 +38,7 @@ import {
   ResponsiveDialogTrigger,
 } from "@/components/ui/responsive-dialog"
 import { type StorageConnection } from "@/views/dashboard/storage/api"
-import {
-  abortUpload,
-  listUploads,
-  uploadFile,
-  shouldUseSingleUpload,
-  type Upload,
-} from "../../api"
+import { abortUpload, listUploads, uploadFile, type Upload } from "../../api"
 import { progressAtom } from "../../store"
 
 type UploadControlProps = {
@@ -147,8 +141,9 @@ export function UploadControl({
     const controller = new AbortController()
     running.current = { key: entry.key, controller }
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Starting the next network transfer updates the queue state.
-    update(entry.key, { status: "uploading", label: "准备上传" })
+    update(entry.key, { status: "uploading", label: "准备上传", percent: 0 })
     let instant = false
+    let single = entry.single
     transfer.current = uploadFile(
       entry.file,
       entry.id,
@@ -167,6 +162,11 @@ export function UploadControl({
         instant = true
       },
       entry.prefix,
+      (upload) => {
+        single = upload.method === "single"
+        if (mounted.current)
+          update(entry.key, { single, expiresAt: upload.expires_at })
+      },
     )
       .then(() => {
         if (mounted.current) {
@@ -185,7 +185,7 @@ export function UploadControl({
           update(entry.key, {
             status: controller.signal.aborted ? "paused" : "error",
             label: controller.signal.aborted
-              ? entry.single
+              ? single
                 ? "已停止，重试将重新上传"
                 : "已暂停"
               : error instanceof Error
@@ -219,7 +219,6 @@ export function UploadControl({
         name: file.name,
         size: file.size,
         storageId: destination.current.storageId,
-        single: shouldUseSingleUpload(file.size),
         prefix: destination.current.prefix,
         status: "queued",
         percent: 0,
