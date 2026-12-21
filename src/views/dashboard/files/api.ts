@@ -31,6 +31,8 @@ export type StorageObjectEntry = {
   name: string
   size: number | null
   modified_at: string | null
+  uploaded_at?: number
+  mime_type?: string
   storage_id: string
   bucket_name: string
 }
@@ -48,12 +50,14 @@ export const listStorageObjects = (
   cursor?: string,
   signal?: AbortSignal,
   recursive = false,
+  details = false,
 ) =>
   request<StorageObjectsPage>(
     `/api/files/objects?${new URLSearchParams({
       storage_id: storageId,
       prefix,
       recursive: String(recursive),
+      ...(details ? { details: "true", limit: "1000" } : {}),
       ...(cursor ? { cursor } : {}),
     })}`,
     { signal },

@@ -1,17 +1,17 @@
 import type { ColumnDef } from "@tanstack/react-table"
-import type { StorageObjectEntry } from "../api"
+import { categories, type DirectoryEntry, type UploadOrder } from "../directory"
 import { Checkbox } from "@/components/ui/checkbox"
 import { TextLink } from "@/components/text-link"
-import { FolderIcon } from "lucide-react"
+import { ArrowDownIcon, ArrowUpIcon, FolderIcon } from "lucide-react"
 import { NameTooltip } from "./name-tooltip"
 import { FileIcon } from "./file-icon"
 import { FileActions } from "./file-actions"
-import { isImageFile, objectDownloadHref } from "../links"
-import { bytes } from "@/lib/format"
+import { objectDownloadHref } from "../links"
+import { bytes, dateTime } from "@/lib/format"
 import { formatModifiedTime } from "../format"
 import type { Locale } from "@/local"
 import type { useObjectTranslation } from "@/local/object"
-const objectHref = (item: StorageObjectEntry) =>
+const objectHref = (item: DirectoryEntry) =>
   objectDownloadHref(item.storage_id, item.key)
 export function objectColumns({
   tx,
@@ -20,6 +20,9 @@ export function objectColumns({
   fileKeys,
   pending,
   onSelect,
+  onDelete,
+  order,
+  onToggleOrder,
   view,
   onOpenFolder,
   onPreview,
@@ -32,12 +35,15 @@ export function objectColumns({
   fileKeys: string[]
   pending: boolean
   onSelect: (keys: string[]) => void
+  onDelete: (key: string) => void
+  order: UploadOrder
+  onToggleOrder: () => void
   view: "files" | "folders"
   onOpenFolder: (key: string) => void
-  onPreview: (item: StorageObjectEntry, trigger: HTMLAnchorElement) => void
+  onPreview: (item: DirectoryEntry, trigger: HTMLAnchorElement) => void
   now: Date
   locale: Locale
-}): ColumnDef<StorageObjectEntry>[] {
+}): ColumnDef<DirectoryEntry>[] {
   return [
     ...(canDelete
       ? [
@@ -77,7 +83,7 @@ export function objectColumns({
                   }
                 />
               ) : null,
-          } satisfies ColumnDef<StorageObjectEntry>,
+          } satisfies ColumnDef<DirectoryEntry>,
         ]
       : []),
     {
@@ -86,7 +92,12 @@ export function objectColumns({
       cell: ({ row }) => {
         const item = row.original
         const folder = item.kind === "folder"
-        const label = view === "files" ? item.key : item.name
+        const image = item.category === "image"
+        const prefix =
+          view === "files"
+            ? item.key.slice(0, item.key.lastIndexOf("/") + 1)
+            : ""
+        const extension = item.name.match(/\.[a-z0-9]{1,12}$/i)?.[0] ?? ""
         return (
           <div className="flex min-w-0 items-center gap-2">
             {folder ? (
@@ -95,7 +106,11 @@ export function objectColumns({
                 className="size-4 shrink-0 text-primary"
               />
             ) : (
-              <FileIcon name={item.name} href={objectHref(item)} />
+              <FileIcon
+                name={item.name}
+                mimeType={item.mime_type}
+                href={objectHref(item)}
+              />
             )}
             {folder ? (
               <button
@@ -105,25 +120,37 @@ export function objectColumns({
               >
                 <NameTooltip
                   name={item.key}
-                  label={label.endsWith("/") ? label : `${label}/`}
+                  label={`${item.name}/`}
                   focusable={false}
                 />
               </button>
             ) : (
               <TextLink
                 href={objectHref(item)}
-                target={isImageFile(item.name) ? undefined : "_blank"}
-                rel={isImageFile(item.name) ? undefined : "noopener noreferrer"}
-                aria-haspopup={isImageFile(item.name) ? "dialog" : undefined}
+                target={image ? undefined : "_blank"}
+                rel={image ? undefined : "noopener noreferrer"}
+                aria-haspopup={image ? "dialog" : undefined}
                 onClick={(event) => {
-                  if (isImageFile(item.name)) {
+                  if (image) {
                     event.preventDefault()
                     onPreview(item, event.currentTarget)
                   }
                 }}
                 tooltip={item.key}
               >
-                <span className="block truncate">{label}</span>
+                <span className="flex min-w-0">
+                  {prefix && (
+                    <span className="min-w-0 truncate text-muted-foreground">
+                      {prefix}
+                    </span>
+                  )}
+                  <span className="flex min-w-0 max-w-full shrink-0">
+                    <span className="truncate">
+                      {item.name.slice(0, item.name.length - extension.length)}
+                    </span>
+                    {extension && <span className="shrink-0">{extension}</span>}
+                  </span>
+                </span>
               </TextLink>
             )}
           </div>
@@ -133,8 +160,10 @@ export function objectColumns({
     {
       id: "kind",
       header: tx("类型"),
-      cell: ({ row }) =>
-        row.original.kind === "folder" ? tx("文件夹") : tx("文件"),
+      cell: ({ row }) => {
+        const category = row.original.category
+        return tx(category === "folder" ? "文件夹" : categories[category])
+      },
     },
     {
       id: "size",
@@ -143,10 +172,38 @@ export function objectColumns({
         row.original.size == null ? "—" : bytes(row.original.size),
     },
     {
-      id: "modified",
-      header: tx("修改时间"),
-      cell: ({ row }) =>
-        formatModifiedTime(row.original.modified_at, now, locale),
+      id: "uploaded",
+      header: () => (
+        <button
+          type="button"
+          className="inline-flex min-h-7 items-center gap-1 hover:text-foreground"
+          onClick={onToggleOrder}
+          title={tx(
+            order === "desc" ? "按上传时间升序排列" : "按上传时间倒序排列",
+          )}
+        >
+          {tx("上传时间")}
+          {order === "desc" ? (
+            <ArrowDownIcon className="size-3.5" />
+          ) : (
+            <ArrowUpIcon className="size-3.5" />
+          )}
+        </button>
+      ),
+      cell: ({ row }) => {
+        const { uploadTime, uploaded_at } = row.original
+        if (uploadTime === null) return "—"
+        const date = new Date(uploadTime)
+        const source = tx(uploaded_at == null ? "云端修改时间" : "上传时间")
+        return (
+          <time
+            dateTime={date.toISOString()}
+            title={`${source} · ${dateTime(date)}`}
+          >
+            {formatModifiedTime(date.toISOString(), now, locale)}
+          </time>
+        )
+      },
     },
     {
       id: "actions",
@@ -155,7 +212,10 @@ export function objectColumns({
         row.original.kind === "file" ? (
           <FileActions
             name={row.original.key}
+            objectKey={row.original.key}
             href={objectHref(row.original)}
+            pending={pending}
+            onDelete={canDelete ? () => onDelete(row.original.key) : undefined}
           />
         ) : null,
     },

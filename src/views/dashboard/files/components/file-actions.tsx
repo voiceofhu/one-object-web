@@ -2,6 +2,7 @@ import { useObjectTranslation } from "@/local/object"
 import { useEffect, useRef, useState } from "react"
 import {
   CopyIcon,
+  LinkIcon,
   DownloadIcon,
   MoreHorizontalIcon,
   Trash2Icon,
@@ -19,16 +20,27 @@ import {
 
 export function FileActions({
   name,
+  objectKey,
   href,
   onDelete,
   pending = false,
 }: {
   name: string
+  objectKey?: string
   href: string
   onDelete?: () => void
   pending?: boolean
 }) {
   const tx = useObjectTranslation()
+
+  const copy = async (value: string, message: string) => {
+    try {
+      await navigator.clipboard.writeText(value)
+      toast.success(tx(message))
+    } catch {
+      toast.error(tx("复制失败，请检查剪贴板权限"))
+    }
+  }
 
   const [open, setOpen] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -58,23 +70,31 @@ export function FileActions({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
-        className="w-36"
+        className="min-w-44"
         onPointerEnter={cancelClose}
         onPointerLeave={closeSoon}
         onCloseAutoFocus={(event) => event.preventDefault()}
       >
         <DropdownMenuGroup>
           <DropdownMenuItem
-            onSelect={() => {
-              void navigator.clipboard
-                .writeText(new URL(href, window.location.origin).href)
-                .then(() => toast.success(tx("地址已复制")))
-                .catch(() => toast.error(tx("复制失败，请检查剪贴板权限")))
-            }}
+            onSelect={() =>
+              void copy(
+                new URL(href, window.location.origin).href,
+                "下载链接已复制，访问时需要登录并拥有读取权限",
+              )
+            }
           >
-            <CopyIcon />
-            {tx("复制地址")}
+            <LinkIcon />
+            {tx("复制下载链接")}
           </DropdownMenuItem>
+          {objectKey && (
+            <DropdownMenuItem
+              onSelect={() => void copy(objectKey, "对象路径已复制")}
+            >
+              <CopyIcon />
+              {tx("复制对象路径")}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem asChild>
             <a href={href}>
               <DownloadIcon />

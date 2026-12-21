@@ -5,7 +5,6 @@ import {
   useReactTable,
 } from "@tanstack/react-table"
 import { objectColumns } from "./object-columns"
-import { NameTooltip } from "./name-tooltip"
 import { useLocalAtom } from "@/hooks/use-local-atom"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "@/lib/toast"
@@ -37,13 +36,16 @@ import {
   TableHead,
   TableCell,
 } from "@/components/ui/table"
-import { type StorageObjectEntry } from "../api"
+import type { DirectoryEntry, UploadOrder } from "../directory"
 
 type ObjectDirectoryProps = {
   focusedKey?: string
   storageId: string
   canDelete: boolean
-  items: StorageObjectEntry[]
+  items: DirectoryEntry[]
+  filtered: boolean
+  order: UploadOrder
+  onToggleOrder: () => void
   view: "folders" | "files"
   onOpenFolder: (prefix: string) => void
   onUpload?: () => void
@@ -54,12 +56,15 @@ const columnClasses: Record<string, string> = {
   name: "pl-1",
   kind: "w-20 text-muted-foreground md:w-24",
   size: "w-20 text-right tabular-nums md:w-24",
-  modified: "w-36 text-xs text-muted-foreground md:w-44",
+  uploaded: "w-36 text-xs text-muted-foreground md:w-44",
   actions: "sticky right-0 w-10 bg-background p-1 text-center md:w-12",
 }
 
 export function ObjectDirectory({
   items,
+  filtered,
+  order,
+  onToggleOrder,
   focusedKey,
   storageId,
   canDelete,
@@ -83,7 +88,14 @@ export function ObjectDirectory({
   const deleting = useMutation({
     mutationFn: (keys: string[]) => deleteStorageObjects(storageId, keys),
     onSuccess: (result) => {
-      setSelected(result.failed.map((item) => item.key))
+      setSelected((current) =>
+        Array.from(
+          new Set([
+            ...current.filter((key) => !result.deleted.includes(key)),
+            ...result.failed.map((item) => item.key),
+          ]),
+        ),
+      )
       setFailures(result.failed)
       setConfirmKeys(null)
       if (result.failed.length) {
@@ -103,7 +115,7 @@ export function ObjectDirectory({
     },
     onError: (error) => toast.error(tx(error.message)),
   })
-  const previewAtom = useMemo(() => atom<StorageObjectEntry | null>(null), [])
+  const previewAtom = useMemo(() => atom<DirectoryEntry | null>(null), [])
   const [preview, setPreview] = useAtom(previewAtom)
   const previewTrigger = useRef<HTMLAnchorElement | null>(null)
   const previewRequest = useRef(0)
@@ -123,6 +135,9 @@ export function ObjectDirectory({
       fileKeys,
       pending: deleting.isPending,
       onSelect: setSelected,
+      onDelete: (key) => setConfirmKeys([key]),
+      order,
+      onToggleOrder,
       view,
       onOpenFolder,
       onPreview: (item, trigger) => {
@@ -153,8 +168,18 @@ export function ObjectDirectory({
   if (!items.length)
     return (
       <NoItems
-        title={tx(focusedKey ? "文件不存在或已被删除" : "暂无对象")}
-        description={tx("此对象前缀下没有内容，请调整搜索或返回上级目录。")}
+        title={tx(
+          focusedKey
+            ? "文件不存在或已被删除"
+            : filtered
+              ? "没有符合分类的文件"
+              : "暂无对象",
+        )}
+        description={tx(
+          filtered
+            ? "请选择其他文件类型或调整搜索前缀。"
+            : "此对象前缀下没有内容，请调整搜索或返回上级目录。",
+        )}
       >
         {!focusedKey && onUpload && (
           <Button size="sm" onClick={onUpload}>
@@ -208,7 +233,7 @@ export function ObjectDirectory({
           role="alert"
         >
           {failures.map((item) => (
-            <li key={item.key}>
+            <li key={item.key} className="whitespace-pre-wrap break-all">
               {item.key}: {tx(item.message)}
             </li>
           ))}
@@ -220,25 +245,41 @@ export function ObjectDirectory({
           if (!open && !deleting.isPending) setConfirmKeys(null)
         }}
       >
-        <ResponsiveDialogContent className="sm:max-w-md">
+        <ResponsiveDialogContent className="max-h-[90svh] min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-lg">
           <ResponsiveDialogHeader>
-            <ResponsiveDialogTitle>{tx("批量删除文件")}</ResponsiveDialogTitle>
+            <ResponsiveDialogTitle>
+              {tx(confirmKeys?.length === 1 ? "删除文件" : "批量删除文件")}
+            </ResponsiveDialogTitle>
             <ResponsiveDialogDescription>
-              {tx("删除 {0} 个文件，此操作不可撤销。", {
-                0: confirmKeys?.length ?? 0,
-              })}
+              {confirmKeys?.length === 1
+                ? tx(
+                    "确定删除此文件吗？文件将从云端存储和文件记录中删除，此操作无法撤销。",
+                  )
+                : tx("删除 {0} 个文件，此操作不可撤销。", {
+                    0: confirmKeys?.length ?? 0,
+                  })}
             </ResponsiveDialogDescription>
           </ResponsiveDialogHeader>
-          <ResponsiveDialogBody>
-            <ul className="max-h-48 overflow-auto text-sm">
-              {confirmKeys?.map((key) => (
-                <li key={key}>
-                  <NameTooltip
-                    name={key}
-                    label={key.split("/").at(-1) || key}
-                  />
-                </li>
-              ))}
+          <ResponsiveDialogBody className="max-h-[50svh] min-w-0 overflow-y-auto">
+            <ul className="min-w-0 divide-y rounded-lg border text-sm">
+              {confirmKeys?.map((key) => {
+                const slash = key.lastIndexOf("/")
+                return (
+                  <li
+                    key={key}
+                    className="min-w-0 px-3 py-2 whitespace-pre-wrap break-all select-text"
+                  >
+                    <bdi>
+                      <span className="text-muted-foreground">
+                        {key.slice(0, slash + 1)}
+                      </span>
+                      <span className="font-medium">
+                        {key.slice(slash + 1)}
+                      </span>
+                    </bdi>
+                  </li>
+                )
+              })}
             </ul>
           </ResponsiveDialogBody>
           <ResponsiveDialogFooter>
@@ -284,6 +325,13 @@ export function ObjectDirectory({
                 {group.headers.map((header) => (
                   <TableHead
                     key={header.id}
+                    aria-sort={
+                      header.column.id === "uploaded"
+                        ? order === "desc"
+                          ? "descending"
+                          : "ascending"
+                        : undefined
+                    }
                     className={columnClasses[header.column.id]}
                   >
                     {flexRender(

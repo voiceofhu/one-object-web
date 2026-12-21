@@ -25,11 +25,25 @@ import { Loading, Failure, NoItems } from "@/components/async-state"
 import { authPermissionsQuery } from "@/views/dashboard/account/permissions-api"
 import { listAccounts, listConnections } from "@/views/dashboard/storage/api"
 import { UploadControl } from "@/views/dashboard/files/uploads/components/upload-control"
-import { listStorageObjects } from "./api"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
+  categories,
+  readCategory,
+  readDirectory,
+  sortDirectory,
+} from "./directory"
 import { refreshWithRotation } from "./refresh"
 import { ObjectDirectory } from "./components/object-directory"
 import { PathBar } from "./components/path-bar"
 import { StorageTree } from "./components/storage-tree"
+
+const PAGE_SIZE = 50
 
 export default function FilesPage() {
   const tx = useObjectTranslation()
@@ -90,38 +104,60 @@ export default function FilesPage() {
     view,
   ])
   const form = useForm({ values: { prefix } })
-  const browseKey = `${storageId}\u0000${prefix}\u0000${view}\u0000${focusedKey}`
-  const [storagePage, setStoragePage] = useState<{
-    key: string
-    cursor: string
-    history: string[]
-  }>({ key: "", cursor: "", history: [] })
-  const currentPage = useMemo(
-    () =>
-      storagePage.key === browseKey
-        ? storagePage
-        : { key: browseKey, cursor: "", history: [] },
-    [browseKey, storagePage],
-  )
+  const category = focusedKey ? "all" : readCategory(params.get("category"))
+  const order = params.get("order") === "asc" ? "asc" : "desc"
+  const effectiveView = category === "all" ? view : "files"
+  const browseKey = JSON.stringify([
+    storageId,
+    prefix,
+    effectiveView,
+    focusedKey,
+    category,
+    order,
+  ])
+  const [storagePage, setStoragePage] = useState({ key: "", index: 0 })
   const objects = useQuery({
     queryKey: [
       "storage-objects",
       storageId,
       prefix,
-      view,
-      currentPage.cursor,
+      effectiveView,
       focusedKey,
+      access.data?.user_id,
     ],
     queryFn: ({ signal }) =>
-      listStorageObjects(
+      readDirectory(
         storageId,
-        focusedKey || prefix,
-        currentPage.cursor || undefined,
+        prefix,
+        effectiveView === "files",
+        focusedKey,
         signal,
-        !!focusedKey || view === "files",
       ),
-    enabled: !!selectedConnection,
+    enabled: !!selectedConnection && !!access.data,
+    staleTime: 60_000,
+    gcTime: 60_000,
   })
+  const sorted = useMemo(
+    () => sortDirectory(objects.data ?? [], order),
+    [objects.data, order],
+  )
+  const filtered = useMemo(
+    () =>
+      category === "all"
+        ? sorted
+        : sorted.filter((entry) => entry.category === category),
+    [sorted, category],
+  )
+  const pageCount = Math.ceil(filtered.length / PAGE_SIZE)
+  const currentPage =
+    storagePage.key === browseKey
+      ? Math.min(storagePage.index, Math.max(0, pageCount - 1))
+      : 0
+  const pageItems = useMemo(
+    () =>
+      filtered.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE),
+    [filtered, currentPage],
+  )
   const refresh = useMutation({
     mutationFn: () =>
       refreshWithRotation(() => objects.refetch({ throwOnError: true })),
@@ -161,7 +197,7 @@ export default function FilesPage() {
           ? "folders"
           : view,
     )
-    setStoragePage({ key: "", cursor: "", history: [] })
+    setStoragePage({ key: "", index: 0 })
     navigate({
       pathname: filePath(storageId, updates.prefix ?? prefix),
       search: `?${next}`,
@@ -177,6 +213,8 @@ export default function FilesPage() {
 
   if (connections.isPending || accounts.isPending || access.isPending)
     return <Loading />
+  if (access.error && !access.data)
+    return <Failure error={access.error} retry={() => void access.refetch()} />
   if (connections.error && !connections.data)
     return (
       <Failure
@@ -271,9 +309,9 @@ export default function FilesPage() {
                 </Button>
               </div>
             </header>
-            <div className="flex min-h-0 shrink-0 flex-wrap items-center justify-between gap-1 border-b bg-muted/20 px-2 py-1 md:h-14 md:flex-nowrap md:gap-2 md:px-3 md:py-2">
+            <div className="flex min-h-0 shrink-0 flex-wrap items-center justify-between gap-1 border-b bg-muted/20 px-2 py-1 md:gap-2 md:px-3 md:py-2 lg:h-14 lg:flex-nowrap">
               <form
-                className="flex w-full min-w-0 items-center gap-1 md:w-auto md:max-w-md md:flex-1 md:gap-2"
+                className="flex w-full min-w-0 items-center gap-1 md:gap-2 lg:w-auto lg:max-w-md lg:flex-1"
                 onSubmit={form.handleSubmit(({ prefix: value }) =>
                   openFolder(value),
                 )}
@@ -297,13 +335,35 @@ export default function FilesPage() {
                   <span className="hidden xl:inline">{tx("搜索")}</span>
                 </Button>
               </form>
-              <label className="flex h-7 min-h-7 shrink-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground md:h-8 md:min-h-8 md:gap-2 md:text-sm">
+              <Select
+                value={category}
+                onValueChange={(value) =>
+                  updateParams({ category: value === "all" ? "" : value })
+                }
+              >
+                <SelectTrigger
+                  aria-label={tx("文件分类")}
+                  title={tx("按文件分类筛选，包含子目录")}
+                  className="h-7 min-w-32 bg-background text-xs data-[size=default]:h-7 md:text-sm md:data-[size=default]:h-8"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(categories).map(([key, label]) => (
+                    <SelectItem key={key} value={key}>
+                      {tx(label)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <label className="ml-auto flex h-7 min-h-7 shrink-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground md:h-8 md:min-h-8 md:gap-2 md:text-sm">
                 <Checkbox
-                  checked={view === "folders"}
+                  checked={effectiveView === "folders"}
                   aria-label={tx("将前缀显示为文件夹")}
                   onCheckedChange={(checked) =>
                     updateParams({
                       view: checked === true ? "folders" : "files",
+                      category: "",
                     })
                   }
                 />
@@ -334,21 +394,23 @@ export default function FilesPage() {
                 <Failure error={objects.error} retry={() => refresh.mutate()} />
               ) : (
                 <ObjectDirectory
-                  key={`${browseKey}\u0000${currentPage.cursor}`}
+                  key={`${browseKey}:${currentPage}`}
                   storageId={storageId}
                   canDelete={
                     access.data?.permissions.includes("object:files:delete") ??
                     false
                   }
-                  items={
-                    focusedKey
-                      ? objects.data.items.filter(
-                          (item) => item.key === focusedKey,
-                        )
-                      : objects.data.items
+                  items={pageItems}
+                  filtered={category !== "all"}
+                  order={order}
+                  onToggleOrder={() =>
+                    updateParams({
+                      order: order === "desc" ? "asc" : "",
+                      focus: focusedKey,
+                    })
                   }
                   focusedKey={focusedKey}
-                  view={view}
+                  view={effectiveView}
                   onOpenFolder={openFolder}
                   onUpload={
                     selectedConnection.enabled &&
@@ -359,61 +421,39 @@ export default function FilesPage() {
                 />
               )}
             </div>
-            {objects.data &&
-              !focusedKey &&
-              (currentPage.history.length > 0 || objects.data.has_more) && (
-                <footer className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-t px-2 py-1 text-xs md:gap-2 md:px-3 md:py-2 lg:px-4">
-                  <span className="text-muted-foreground">
-                    {tx("第 {0} 页 · 当前页 {1} 项", {
-                      0: currentPage.history.length + 1,
-                      1: objects.data.items.length,
-                    })}
-                  </span>
-                  <div className="flex gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={
-                        !currentPage.history.length ||
-                        objects.isFetching ||
-                        refresh.isPending
-                      }
-                      onClick={() =>
-                        setStoragePage({
-                          key: browseKey,
-                          cursor: currentPage.history.at(-1)!,
-                          history: currentPage.history.slice(0, -1),
-                        })
-                      }
-                    >
-                      {tx("上一页")}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={
-                        !objects.data.has_more ||
-                        objects.isFetching ||
-                        refresh.isPending
-                      }
-                      onClick={() => {
-                        const cursor = objects.data?.next_cursor
-                        if (cursor)
-                          setStoragePage({
-                            key: browseKey,
-                            cursor,
-                            history: [
-                              ...currentPage.history,
-                              currentPage.cursor,
-                            ],
-                          })
-                      }}
-                    >
-                      {tx("下一页")}
-                    </Button>
-                  </div>
-                </footer>
-              )}
+            {objects.data && !focusedKey && pageCount > 1 && (
+              <footer className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-t px-2 py-1 text-xs md:gap-2 md:px-3 md:py-2 lg:px-4">
+                <span className="text-muted-foreground">
+                  {tx("第 {0} / {1} 页 · 共 {2} 项", {
+                    0: currentPage + 1,
+                    1: pageCount,
+                    2: filtered.length,
+                  })}
+                </span>
+                <div className="flex gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={currentPage === 0 || refresh.isPending}
+                    onClick={() =>
+                      setStoragePage({ key: browseKey, index: currentPage - 1 })
+                    }
+                  >
+                    {tx("上一页")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={currentPage + 1 >= pageCount || refresh.isPending}
+                    onClick={() =>
+                      setStoragePage({ key: browseKey, index: currentPage + 1 })
+                    }
+                  >
+                    {tx("下一页")}
+                  </Button>
+                </div>
+              </footer>
+            )}
           </>
         ) : (
           <div className="flex flex-1 items-center justify-center p-6">

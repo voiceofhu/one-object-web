@@ -1,6 +1,7 @@
-import { isImageFile } from "../links"
+import { fileCategory } from "../directory"
 import { useEffect, useRef, useState } from "react"
 import {
+  PackageIcon,
   FileArchiveIcon,
   FileAudioIcon,
   FileCodeIcon,
@@ -25,7 +26,8 @@ export function FileIcon({
   const [visibleHref, setVisibleHref] = useState<string>()
   const [failedHref, setFailedHref] = useState<string>()
   const extension = name.split(".").at(-1)?.toLowerCase() ?? ""
-  const image = isImageFile(name, mimeType)
+  const category = fileCategory(name, mimeType)
+  const image = category === "image"
   useEffect(() => {
     const element = container.current
     if (!image || !element) return
@@ -42,28 +44,20 @@ export function FileIcon({
     return () => observer.disconnect()
   }, [href, image])
 
-  const Icon = image
-    ? FileImageIcon
-    : mimeType?.startsWith("video/") ||
-        /^(mp4|mov|avi|mkv|webm|m4v)$/.test(extension)
-      ? FileVideoIcon
-      : mimeType?.startsWith("audio/") ||
-          /^(mp3|wav|ogg|flac|aac|m4a)$/.test(extension)
-        ? FileAudioIcon
-        : /^(zip|rar|7z|tar|gz|bz2|xz)$/.test(extension)
-          ? FileArchiveIcon
-          : /^(csv|tsv|xls|xlsx|ods)$/.test(extension)
-            ? FileSpreadsheetIcon
-            : /^(ppt|pptx|odp)$/.test(extension)
-              ? PresentationIcon
-              : /^(js|jsx|ts|tsx|json|html|css|xml|yaml|yml|py|rs|go|java|sh|sql)$/.test(
-                    extension,
-                  )
-                ? FileCodeIcon
-                : mimeType?.startsWith("text/") ||
-                    /^(pdf|doc|docx|txt|md|rtf|odt)$/.test(extension)
-                  ? FileTextIcon
-                  : GenericFileIcon
+  const Icon = {
+    image: FileImageIcon,
+    video: FileVideoIcon,
+    audio: FileAudioIcon,
+    archive: FileArchiveIcon,
+    installer: PackageIcon,
+    code: FileCodeIcon,
+    document: /^(csv|tsv|xls|xlsx|ods|numbers)$/.test(extension)
+      ? FileSpreadsheetIcon
+      : /^(ppt|pptx|odp|key)$/.test(extension)
+        ? PresentationIcon
+        : FileTextIcon,
+    other: GenericFileIcon,
+  }[category]
 
   return (
     <span
