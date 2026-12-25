@@ -4,7 +4,13 @@ import { Loading } from "@/components/async-state"
 import { Button } from "@/components/ui/button"
 import { pendingReturnTo, recentlyRedirected, startLogin } from "./redirect"
 
-export function LoginPage({ failed, signedIn }: { failed: boolean; signedIn: boolean }) {
+export function LoginPage({
+  failed,
+  signedIn,
+}: {
+  failed: boolean
+  signedIn: boolean
+}) {
   const tx = useObjectTranslation()
   const from = window.location.pathname + window.location.search
   const [blocked] = useState(() => failed || recentlyRedirected())
@@ -22,7 +28,10 @@ export function LoginPage({ failed, signedIn }: { failed: boolean; signedIn: boo
       </p>
       <Button onClick={() => startLogin(from)}>{tx("重新登录")}</Button>
       {signedIn && (
-        <Button variant="outline" onClick={() => window.location.replace(pendingReturnTo())}>
+        <Button
+          variant="outline"
+          onClick={() => window.location.replace(pendingReturnTo())}
+        >
           {tx("继续使用当前账号")}
         </Button>
       )}

@@ -10,7 +10,8 @@ const isDashboardPath = (path: string | null | undefined): path is string =>
 
 export function startLogin(
   returnTo?: string,
-  selectAccount = new URLSearchParams(window.location.search).get("prompt") === "select_account",
+  selectAccount = new URLSearchParams(window.location.search).get("prompt") ===
+    "select_account",
 ) {
   rememberLogin(isDashboardPath(returnTo) ? returnTo : undefined)
   window.location.replace(

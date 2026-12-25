@@ -155,7 +155,10 @@ export function SessionIdentity({ session }: { session: SessionQuery }) {
                 <DropdownMenuItem
                   disabled={logoutMutation.isPending}
                   onSelect={() =>
-                    startLogin(window.location.pathname + window.location.search, true)
+                    startLogin(
+                      window.location.pathname + window.location.search,
+                      true,
+                    )
                   }
                 >
                   <UsersRoundIcon />

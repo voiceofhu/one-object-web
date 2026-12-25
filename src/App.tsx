@@ -44,7 +44,8 @@ const adminPages = [
 function AuthenticatedApp() {
   useEffect(watchSessionChanges, [])
   const account = useQuery(authUserQuery)
-  const failed = window.location.pathname === "/login" &&
+  const failed =
+    window.location.pathname === "/login" &&
     new URLSearchParams(window.location.search).get("error") === "oidc"
   useEffect(() => {
     if (account.data && !failed) sessionEstablished()

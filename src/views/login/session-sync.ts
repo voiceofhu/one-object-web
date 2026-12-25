@@ -34,7 +34,8 @@ export function rememberedTarget() {
 export function sessionEstablished() {
   try {
     // A final refetch on the departing page must not consume the new login.
-    if (Number(sessionStorage.getItem(GUARD_KEY)) > performance.timeOrigin) return
+    if (Number(sessionStorage.getItem(GUARD_KEY)) > performance.timeOrigin)
+      return
     if (returnedFromLogin()) announceSession()
     sessionStorage.removeItem(GUARD_KEY)
     sessionStorage.removeItem(RETURN_KEY)
@@ -68,10 +69,11 @@ function returnedFromLogin() {
     const started = Number(sessionStorage.getItem(GUARD_KEY))
     if (!started || started > performance.timeOrigin) return false
     const navigation = performance.getEntriesByType("navigation")[0] as
-      | PerformanceNavigationTiming
-      | undefined
-    return performance.timeOrigin - started < 600_000 &&
+      PerformanceNavigationTiming | undefined
+    return (
+      performance.timeOrigin - started < 600_000 &&
       (!navigation || navigation.type === "navigate")
+    )
   } catch {
     return false
   }
