@@ -9,6 +9,7 @@ const AppShell = lazy(async () => ({
 import { Loading, Failure } from "@/components/async-state"
 import { LoginPage } from "@/views/login"
 import { pendingReturnTo, sessionEstablished } from "@/views/login/redirect"
+import { watchSessionChanges } from "@/views/login/session-sync"
 import { authUserQuery } from "@/views/dashboard/account/api"
 import { authPermissionsQuery } from "@/views/dashboard/account/permissions-api"
 const Dashboard = lazy(() => import("@/views/dashboard"))
@@ -41,10 +42,13 @@ const adminPages = [
   ["operation-logs", "object:operation-log:list", OperationLogs],
 ] as const
 function AuthenticatedApp() {
+  useEffect(watchSessionChanges, [])
   const account = useQuery(authUserQuery)
+  const failed = window.location.pathname === "/login" &&
+    new URLSearchParams(window.location.search).get("error") === "oidc"
   useEffect(() => {
-    if (account.data) sessionEstablished()
-  }, [account.data])
+    if (account.data && !failed) sessionEstablished()
+  }, [account.data, failed])
   if (account.isPending)
     return (
       <main className="p-8">
@@ -57,7 +61,8 @@ function AuthenticatedApp() {
         <Failure error={account.error} retry={() => void account.refetch()} />
       </main>
     )
-  if (!account.data) return <LoginPage />
+  if (failed || !account.data)
+    return <LoginPage failed={failed} signedIn={!!account.data} />
   return (
     <Suspense
       fallback={

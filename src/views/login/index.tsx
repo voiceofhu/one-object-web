@@ -2,12 +2,12 @@ import { useEffect, useState } from "react"
 import { useObjectTranslation } from "@/local/object"
 import { Loading } from "@/components/async-state"
 import { Button } from "@/components/ui/button"
-import { recentlyRedirected, startLogin } from "./redirect"
+import { pendingReturnTo, recentlyRedirected, startLogin } from "./redirect"
 
-export function LoginPage() {
+export function LoginPage({ failed, signedIn }: { failed: boolean; signedIn: boolean }) {
   const tx = useObjectTranslation()
   const from = window.location.pathname + window.location.search
-  const [blocked] = useState(recentlyRedirected)
+  const [blocked] = useState(() => failed || recentlyRedirected())
 
   useEffect(() => {
     if (!blocked) startLogin(from)
@@ -21,6 +21,11 @@ export function LoginPage() {
         {tx("登录未能完成，请确认账号已开通此应用后重新登录。")}
       </p>
       <Button onClick={() => startLogin(from)}>{tx("重新登录")}</Button>
+      {signedIn && (
+        <Button variant="outline" onClick={() => window.location.replace(pendingReturnTo())}>
+          {tx("继续使用当前账号")}
+        </Button>
+      )}
     </main>
   )
 }

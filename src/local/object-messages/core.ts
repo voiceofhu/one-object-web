@@ -31,6 +31,7 @@ export const core = {
   "正在加载…": "Loading…",
   请求未完成: "Request incomplete",
   重新登录: "Sign in again",
+  继续使用当前账号: "Continue with the current account",
   重试: "Retry",
   显示密码: "Show password",
   隐藏密码: "Hide password",

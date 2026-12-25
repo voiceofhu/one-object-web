@@ -52,6 +52,7 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar"
 import { getDefaultUserAvatarSeed } from "@/lib/default-user-avatar"
 
 import { logout, type AuthUser } from "@/views/dashboard/account/api"
+import { startLogin } from "@/views/login/redirect"
 
 const DefaultUserAvatar = lazy(async () => {
   const module = await import("@/components/default-user-avatar")
@@ -74,18 +75,12 @@ export function SessionIdentity({ session }: { session: SessionQuery }) {
     user?.display_name,
   )
   const logoutMutation = useMutation({
-    mutationFn: (_switchAccount: boolean) => logout(),
+    mutationFn: logout,
     onError: (error) =>
       toast.error(t("account.logoutError"), {
         description: error.message,
       }),
-    onSuccess: (_data, switchAccount) => {
-      window.location.replace(
-        switchAccount
-          ? "/api/auth/oidc/start?prompt=select_account"
-          : "/login?prompt=select_account",
-      )
-    },
+    onSuccess: () => window.location.replace("/login?prompt=select_account"),
   })
 
   return (
@@ -159,7 +154,9 @@ export function SessionIdentity({ session }: { session: SessionQuery }) {
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   disabled={logoutMutation.isPending}
-                  onSelect={() => logoutMutation.mutate(true)}
+                  onSelect={() =>
+                    startLogin(window.location.pathname + window.location.search, true)
+                  }
                 >
                   <UsersRoundIcon />
                   {t("account.switchAccount")}
@@ -218,7 +215,7 @@ export function SessionIdentity({ session }: { session: SessionQuery }) {
                 aria-busy={logoutMutation.isPending}
                 className="min-w-24"
                 disabled={logoutMutation.isPending}
-                onClick={() => logoutMutation.mutate(false)}
+                onClick={() => logoutMutation.mutate()}
                 type="button"
                 variant="destructive"
               >

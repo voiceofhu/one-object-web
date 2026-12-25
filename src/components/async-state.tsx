@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/empty"
 import { LoadingState } from "@/components/loading-state"
 import { ApiError } from "@/lib/http"
+import { rememberLogin } from "@/views/login/session-sync"
 import { toast } from "@/lib/toast"
 export function Loading() {
   const tx = useObjectTranslation()
@@ -38,7 +39,10 @@ export function Failure({
         error instanceof ApiError && error.status === 401
           ? {
               label: tx("重新登录"),
-              onClick: () => window.location.assign("/api/auth/oidc/start"),
+              onClick: () => {
+                rememberLogin()
+                window.location.assign("/api/auth/oidc/start")
+              },
             }
           : retryRef.current
             ? { label: tx("重试"), onClick: () => retryRef.current?.() }
