@@ -1,7 +1,7 @@
 {
   "name": "one-object-web",
   "private": true,
-  "version": "26.1229.1526",
+  "version": "26.1231.1847",
   "type": "module",
   "scripts": {
     "dev": "vite",
