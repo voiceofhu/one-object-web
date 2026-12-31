@@ -1,4 +1,5 @@
 import { rootRequest } from "@/lib/request"
+import type { IdentityPermission } from "@/views/dashboard/permissions/api"
 
 export type IdentityRole = {
   role_id: string
@@ -7,6 +8,8 @@ export type IdentityRole = {
   role_sort: number
   status: "active" | "disabled"
   description: string
+  is_default?: boolean
+  within_role_scope?: boolean
   permission_ids: string[]
 }
 
@@ -15,6 +18,15 @@ export async function listRoles() {
     await rootRequest<{ items: IdentityRole[] }>("/api/admin/roles", {
       cache: "no-store",
     })
+  ).items
+}
+
+export async function listRolePermissionOptions() {
+  return (
+    await rootRequest<{ items: IdentityPermission[] }>(
+      "/api/admin/roles/permission-options",
+      { cache: "no-store" },
+    )
   ).items
 }
 
@@ -32,12 +44,34 @@ export async function createRole(input: {
 }
 
 export async function updateRole(role: IdentityRole) {
-  const { role_id, permission_ids: _, ...input } = role
+  const {
+    role_id,
+    permission_ids: _,
+    is_default: _default,
+    within_role_scope: _scope,
+    ...input
+  } = role
   await rootRequest(`/api/admin/roles/${role_id}`, {
     method: "PUT",
     body: JSON.stringify(input),
   })
   return { ...role, ...input }
+}
+
+export async function updateRoleStatus(
+  id: string,
+  status: "active" | "disabled",
+) {
+  await rootRequest(`/api/admin/roles/${id}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  })
+}
+
+export async function setDefaultRole(id: string) {
+  await rootRequest(`/api/admin/roles/${id}/default`, {
+    method: "PUT",
+  })
 }
 
 export async function deleteRole(id: string) {

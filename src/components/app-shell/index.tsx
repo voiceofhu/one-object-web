@@ -9,11 +9,7 @@ import { Link, Outlet, useLocation, useNavigate } from "react-router"
 
 import { DashboardPageTransition } from "@/components/dashboard-route-motion"
 
-import { LanguageToggle } from "@/components/language-toggle"
-
 import { useTranslation } from "@/components/providers/language-context"
-
-import { ThemeToggle } from "@/components/theme/theme-toggle"
 
 import {
   Sidebar,
@@ -50,15 +46,31 @@ export function AppShell() {
   const { t } = useTranslation()
   const user = useQuery(authUserQuery)
   const access = useQuery(authPermissionsQuery)
-  const navigationGroups = useMemo(
-    () =>
-      buildNavigationGroups(access.data).map((group) => ({
+  const userMenu = user.data?.menu
+  const accessRoutes = access.data?.routes
+  const navigationGroups = useMemo(() => {
+    const routes = userMenu
+      ? [
+          {
+            id: "home",
+            parent_id: null,
+            name: "home",
+            path: "/dashboard",
+            hidden: false,
+            menu_type: "C" as const,
+            meta: { title: "仪表盘", icon: "#" },
+          },
+          ...userMenu,
+        ]
+      : accessRoutes
+    return buildNavigationGroups(routes ? { routes } : undefined).map(
+      (group) => ({
         ...group,
         label: group.label ? tx(group.label) : undefined,
         items: group.items.map((item) => ({ ...item, label: tx(item.label) })),
-      })),
-    [access.data, tx],
-  )
+      }),
+    )
+  }, [accessRoutes, tx, userMenu])
   const navigation = useMemo(
     () => navigationGroups.flatMap((group) => group.items),
     [navigationGroups],
@@ -195,10 +207,6 @@ export function AppShell() {
               onClose={closeVisitedItem}
               onSelect={(item) => navigate(item.href)}
             />
-            <div className="ml-1 flex h-full shrink-0 items-center gap-1.5 overflow-visible md:ml-2">
-              <LanguageToggle />
-              <ThemeToggle />
-            </div>
           </div>
         </header>
 

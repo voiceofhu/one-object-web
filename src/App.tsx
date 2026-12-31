@@ -1,13 +1,14 @@
 import { useObjectTranslation } from "@/local/object"
 import { RouteProgressPending } from "@/components/route-progress"
 import { lazy, Suspense, useEffect } from "react"
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Navigate, Outlet, Route, Routes } from "react-router"
 const AppShell = lazy(async () => ({
   default: (await import("@/components/app-shell")).AppShell,
 }))
 import { Loading, Failure } from "@/components/async-state"
 import { LoginPage } from "@/views/login"
+import { watchAccessChanges } from "@/views/login/access-sync"
 import { pendingReturnTo, sessionEstablished } from "@/views/login/redirect"
 import { watchSessionChanges } from "@/views/login/session-sync"
 import { authUserQuery } from "@/views/dashboard/account/api"
@@ -42,7 +43,9 @@ const adminPages = [
   ["operation-logs", "object:operation-log:list", OperationLogs],
 ] as const
 function AuthenticatedApp() {
+  const queryClient = useQueryClient()
   useEffect(watchSessionChanges, [])
+  useEffect(() => watchAccessChanges(queryClient), [queryClient])
   const account = useQuery(authUserQuery)
   const failed =
     window.location.pathname === "/login" &&

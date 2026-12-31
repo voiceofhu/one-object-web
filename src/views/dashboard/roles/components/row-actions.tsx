@@ -2,6 +2,7 @@ import {
   KeyRoundIcon,
   MoreHorizontalIcon,
   PencilIcon,
+  StarIcon,
   Trash2Icon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -18,20 +19,25 @@ export function RoleRowActions({
   locale,
   canSetPermissions,
   canEdit,
+  canSetDefault = false,
   canDelete,
   onPermissions,
   onEdit,
+  onSetDefault,
   onDelete,
 }: {
   locale: "zh-CN" | "en-US"
   canSetPermissions: boolean
   canEdit: boolean
+  canSetDefault?: boolean
   canDelete: boolean
   onPermissions: () => void
   onEdit: () => void
+  onSetDefault?: () => void
   onDelete: () => void
 }) {
-  if (!canSetPermissions && !canEdit && !canDelete) return null
+  if (!canSetPermissions && !canEdit && !canSetDefault && !canDelete)
+    return null
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -56,8 +62,14 @@ export function RoleRowActions({
               {locale === "zh-CN" ? "编辑" : "Edit"}
             </DropdownMenuItem>
           ) : null}
+          {canSetDefault && onSetDefault ? (
+            <DropdownMenuItem onSelect={onSetDefault}>
+              <StarIcon />
+              {locale === "zh-CN" ? "设为默认角色" : "Set as default"}
+            </DropdownMenuItem>
+          ) : null}
         </DropdownMenuGroup>
-        {canDelete && (canSetPermissions || canEdit) ? (
+        {canDelete && (canSetPermissions || canEdit || canSetDefault) ? (
           <DropdownMenuSeparator />
         ) : null}
         {canDelete ? (

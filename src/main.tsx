@@ -2,10 +2,10 @@ import { RouteProgress } from "@/components/route-progress"
 import { AppUpdateChecker } from "@/components/providers/app-update-checker"
 import { BuildInfo } from "@/components/build-info"
 import { LanguageProvider } from "@/components/providers/language"
+import { QueryProvider } from "@/components/providers/query-provider"
 import { ThemeProvider } from "@/components/theme-provider"
 import React from "react"
 import ReactDOM from "react-dom/client"
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { BrowserRouter } from "react-router"
 import { Provider } from "jotai"
 import { Toaster } from "@/components/ui/toast"
@@ -20,14 +20,11 @@ function AppToaster() {
   return <Toaster labels={{ dismiss: tx("关闭") }} />
 }
 
-const client = new QueryClient({
-  defaultOptions: { queries: { staleTime: 15_000, retry: 1 } },
-})
 if (startDevtoolsGuard()) {
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
       <Provider>
-        <QueryClientProvider client={client}>
+        <QueryProvider>
           <LanguageProvider>
             <ThemeProvider storageKey="one-object:theme">
               <TooltipProvider>
@@ -41,7 +38,7 @@ if (startDevtoolsGuard()) {
               </TooltipProvider>
             </ThemeProvider>
           </LanguageProvider>
-        </QueryClientProvider>
+        </QueryProvider>
       </Provider>
     </React.StrictMode>,
   )

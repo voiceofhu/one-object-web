@@ -31,6 +31,7 @@ import { MIN_PAGE_SIZE } from "@/lib/pagination"
 import { useTranslation } from "@/components/providers/language-context"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Spin } from "@/components/ui/spin"
 import {
   Table,
   TableBody,
@@ -372,90 +373,94 @@ export function ResourceTable<TData, TFilter extends string = StatusFilter>({
             : emptyLabel}
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-auto">
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCenter}
-            modifiers={[restrictToVerticalAxis]}
-            onDragEnd={handleDragEnd}
-          >
-            <Table
-              className={cn(
-                fitContent ? "w-max min-w-0" : "min-w-full",
-                inlineActions && "[&_tbody_tr:last-child]:border-b",
-                compact &&
-                  "[&_td]:h-10 [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:h-9 [&_th]:px-2.5",
-              )}
+        <Spin spinning={isFetching && !isLoading} delay={150}>
+          <div className="min-h-0 flex-1 overflow-auto">
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              modifiers={[restrictToVerticalAxis]}
+              onDragEnd={handleDragEnd}
             >
-              <TableHeader className="bg-muted [&_th]:sticky [&_th]:top-0 [&_th]:z-20 [&_th]:bg-muted">
-                {table.getHeaderGroups().map((headerGroup) => (
-                  <TableRow key={headerGroup.id}>
-                    {headerGroup.headers.map((header) => {
-                      const meta = getColumnMeta(header.column)
-                      return (
-                        <TableHead
-                          key={header.id}
-                          className={meta.headerClassName}
-                        >
-                          {header.isPlaceholder
-                            ? null
-                            : flexRender(
-                                header.column.columnDef.header,
-                                header.getContext(),
-                              )}
-                        </TableHead>
-                      )
-                    })}
-                  </TableRow>
-                ))}
-              </TableHeader>
-              <TableBody>
-                <SortableContext
-                  items={rows.map((row) => row.id)}
-                  strategy={verticalListSortingStrategy}
-                >
-                  {rows.map((row) => (
-                    <SortableResourceTableRow
-                      key={row.id}
-                      row={row}
-                      disabled={!enableRowReorder || isRowReordering}
-                      onClick={
-                        onRowClick ? () => onRowClick(row.original) : undefined
-                      }
-                      className={getRowClassName?.(row.original)}
-                    >
-                      {row.getVisibleCells().map((cell) => {
-                        const meta = getColumnMeta(cell.column)
-                        const content = flexRender(
-                          cell.column.columnDef.cell,
-                          cell.getContext(),
-                        )
+              <Table
+                className={cn(
+                  fitContent ? "w-max min-w-0" : "min-w-full",
+                  inlineActions && "[&_tbody_tr:last-child]:border-b",
+                  compact &&
+                    "[&_td]:h-10 [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:h-9 [&_th]:px-2.5",
+                )}
+              >
+                <TableHeader className="bg-muted [&_th]:sticky [&_th]:top-0 [&_th]:z-20 [&_th]:bg-muted">
+                  {table.getHeaderGroups().map((headerGroup) => (
+                    <TableRow key={headerGroup.id}>
+                      {headerGroup.headers.map((header) => {
+                        const meta = getColumnMeta(header.column)
                         return (
-                          <TableCell
-                            key={cell.id}
-                            className={meta.cellClassName}
-                            onClick={
-                              cell.column.id === "actions" ||
-                              cell.column.id === "select"
-                                ? (event) => event.stopPropagation()
-                                : undefined
-                            }
+                          <TableHead
+                            key={header.id}
+                            className={meta.headerClassName}
                           >
-                            {treeColumnId === cell.column.id ? (
-                              <TreeCell row={row}>{content}</TreeCell>
-                            ) : (
-                              content
-                            )}
-                          </TableCell>
+                            {header.isPlaceholder
+                              ? null
+                              : flexRender(
+                                  header.column.columnDef.header,
+                                  header.getContext(),
+                                )}
+                          </TableHead>
                         )
                       })}
-                    </SortableResourceTableRow>
+                    </TableRow>
                   ))}
-                </SortableContext>
-              </TableBody>
-            </Table>
-          </DndContext>
-        </div>
+                </TableHeader>
+                <TableBody>
+                  <SortableContext
+                    items={rows.map((row) => row.id)}
+                    strategy={verticalListSortingStrategy}
+                  >
+                    {rows.map((row) => (
+                      <SortableResourceTableRow
+                        key={row.id}
+                        row={row}
+                        disabled={!enableRowReorder || isRowReordering}
+                        onClick={
+                          onRowClick
+                            ? () => onRowClick(row.original)
+                            : undefined
+                        }
+                        className={getRowClassName?.(row.original)}
+                      >
+                        {row.getVisibleCells().map((cell) => {
+                          const meta = getColumnMeta(cell.column)
+                          const content = flexRender(
+                            cell.column.columnDef.cell,
+                            cell.getContext(),
+                          )
+                          return (
+                            <TableCell
+                              key={cell.id}
+                              className={meta.cellClassName}
+                              onClick={
+                                cell.column.id === "actions" ||
+                                cell.column.id === "select"
+                                  ? (event) => event.stopPropagation()
+                                  : undefined
+                              }
+                            >
+                              {treeColumnId === cell.column.id ? (
+                                <TreeCell row={row}>{content}</TreeCell>
+                              ) : (
+                                content
+                              )}
+                            </TableCell>
+                          )
+                        })}
+                      </SortableResourceTableRow>
+                    ))}
+                  </SortableContext>
+                </TableBody>
+              </Table>
+            </DndContext>
+          </div>
+        </Spin>
       )}
 
       <ResourceTableFooter

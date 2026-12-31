@@ -12,9 +12,13 @@ export type IdentityPermission = {
   status: "active" | "disabled"
   icon: string
   description: string
+  in_use?: boolean
 }
 
-export type IdentityPermissionInput = Omit<IdentityPermission, "permission_id">
+export type IdentityPermissionInput = Omit<
+  IdentityPermission,
+  "permission_id" | "in_use"
+>
 
 export async function listPermissions() {
   return (
@@ -54,12 +58,17 @@ export async function updatePermissionStatus(
   id: string,
   status: IdentityPermission["status"],
 ) {
-  const permission = (await listPermissions()).find(
-    (p) => p.permission_id === id,
-  )
-  if (!permission) throw new Error("权限不存在")
-  const { permission_id: _, ...input } = permission
-  return updatePermission(id, { ...input, status })
+  await rootRequest(`/api/admin/permissions/${id}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  })
+}
+
+export async function updatePermissionVisibility(id: string, visible: boolean) {
+  await rootRequest(`/api/admin/permissions/${id}/visibility`, {
+    method: "PATCH",
+    body: JSON.stringify({ visible }),
+  })
 }
 
 export async function reorderPermissions(

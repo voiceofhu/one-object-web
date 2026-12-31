@@ -8,11 +8,13 @@ import { useTranslation } from "@/components/providers/language-context"
 import { Badge } from "@/components/ui/badge"
 import { Switch } from "@/components/ui/switch"
 import { authPermissionsQuery } from "@/views/dashboard/account/permissions-api"
+import { accessChanged } from "@/views/login/access-sync"
 import {
   deletePermission,
   listPermissions,
   reorderPermissions,
   updatePermissionStatus,
+  updatePermissionVisibility,
   type IdentityPermission,
 } from "./api"
 import { rbacQueryKeys } from "@/views/dashboard/query-keys"
@@ -57,8 +59,30 @@ export function PermissionsPanel({
     isSuperAdmin && accessPermissions.includes("object:permission:update")
   const canDelete =
     isSuperAdmin && accessPermissions.includes("object:permission:delete")
-  const canChangeStatus = canUpdate
-  const canReorder = canUpdate
+  const canChangeStatus =
+    isSuperAdmin && accessPermissions.includes("object:permission:status")
+  const canReorder =
+    isSuperAdmin && accessPermissions.includes("object:permission:reorder")
+  const visibilityMutation = useMutation({
+    mutationFn: ({
+      permission,
+      visible,
+    }: {
+      permission: IdentityPermission
+      visible: boolean
+    }) => updatePermissionVisibility(permission.permission_id, visible),
+    onError: (error) => {
+      toast.error(error instanceof Error ? error.message : String(error))
+    },
+    onSuccess: async (_data, { permission }) => {
+      await accessChanged(queryClient)
+      toast.success(
+        locale === "zh-CN"
+          ? `${permission.permission_name}菜单显示已更新`
+          : `${permission.permission_name} visibility updated`,
+      )
+    },
+  })
   const statusMutation = useMutation({
     mutationFn: ({
       permission,
@@ -87,7 +111,7 @@ export function PermissionsPanel({
       queryClient.setQueryData(rbacQueryKeys.permissions, context?.previous)
       toast.error(error instanceof Error ? error.message : String(error))
     },
-    onSuccess: (permission) => {
+    onSuccess: (_data, { permission }) => {
       toast.success(
         locale === "zh-CN"
           ? `${permission.permission_name}状态已更新`
@@ -95,14 +119,7 @@ export function PermissionsPanel({
       )
     },
     onSettled: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: rbacQueryKeys.permissions,
-        }),
-        queryClient.invalidateQueries({
-          queryKey: authPermissionsQuery.queryKey,
-        }),
-      ])
+      await accessChanged(queryClient)
     },
   })
   const reorderMutation = useMutation({
@@ -151,14 +168,7 @@ export function PermissionsPanel({
       toast.success(locale === "zh-CN" ? "权限排序已保存" : "Order saved")
     },
     onSettled: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: rbacQueryKeys.permissions,
-        }),
-        queryClient.invalidateQueries({
-          queryKey: authPermissionsQuery.queryKey,
-        }),
-      ])
+      await accessChanged(queryClient)
     },
   })
   const deleteMutation = useMutation({
@@ -166,14 +176,7 @@ export function PermissionsPanel({
       deletePermission(permission.permission_id),
     onSuccess: async () => {
       setDeletingPermission(null)
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: rbacQueryKeys.permissions,
-        }),
-        queryClient.invalidateQueries({
-          queryKey: authPermissionsQuery.queryKey,
-        }),
-      ])
+      await accessChanged(queryClient)
       toast.success(locale === "zh-CN" ? "权限已删除" : "Permission deleted")
     },
   })
@@ -247,6 +250,25 @@ export function PermissionsPanel({
         meta: { label: locale === "zh-CN" ? "权限标识" : "Code" },
       },
       {
+        accessorKey: "visible",
+        header: locale === "zh-CN" ? "菜单显示" : "Visible",
+        cell: ({ row }) =>
+          row.original.permission_type === "F" ? (
+            <span className="text-xs text-muted-foreground">—</span>
+          ) : (
+            <Switch
+              aria-label={`${row.original.permission_name} ${locale === "zh-CN" ? "菜单显示" : "menu visibility"}`}
+              checked={row.original.visible}
+              disabled={!canUpdate || visibilityMutation.isPending}
+              onCheckedChange={(visible) =>
+                visibilityMutation.mutate({ permission: row.original, visible })
+              }
+              size="sm"
+            />
+          ),
+        meta: { label: locale === "zh-CN" ? "菜单显示" : "Visible" },
+      },
+      {
         accessorKey: "status",
         header: locale === "zh-CN" ? "状态" : "Status",
         cell: ({ row }) => (
@@ -281,7 +303,7 @@ export function PermissionsPanel({
         meta: { label: locale === "zh-CN" ? "状态" : "Status" },
       },
     ],
-    [canChangeStatus, canUpdate, locale, statusMutation],
+    [canChangeStatus, canUpdate, locale, statusMutation, visibilityMutation],
   )
 
   return (

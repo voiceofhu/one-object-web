@@ -31,14 +31,22 @@ import { useTranslation } from "@/components/providers/language-context"
 import { useCurrentTime } from "@/hooks/use-current-time"
 import { relativeTime } from "@/lib/format"
 import { UserRowActions } from "./components/row-actions"
-import { createUser, deleteUser, listUsers, updateUser, type User } from "./api"
+import {
+  assignUserRoles,
+  createUser,
+  deleteUser,
+  listUserRoleOptions,
+  listUsers,
+  updateUser,
+  updateUserStatus,
+  type User,
+} from "./api"
 import { useLocalAtom } from "@/hooks/use-local-atom"
 import { ResourceTable } from "@/components/resource-table"
 import { AdminErrorAlert } from "@/components/dashboard-state"
 import { listRoles } from "@/views/dashboard/roles/api"
 import { rbacQueryKeys } from "@/views/dashboard/query-keys"
-import { assignUserRoles } from "./api"
-import { authPermissionsQuery } from "@/views/dashboard/account/permissions-api"
+import { accessChanged } from "@/views/login/access-sync"
 import { dateTime as formatAdminTime } from "@/lib/format"
 type Editor = {
   kind: "create" | "edit" | "roles" | "delete" | "disable"
@@ -51,12 +59,9 @@ export function UsersPanel({ permissions }: { permissions: string[] }) {
   const now = useCurrentTime()
   const client = useQueryClient()
   const enableMutation = useMutation({
-    mutationFn: (user: User) => updateUser(user, "active"),
+    mutationFn: (user: User) => updateUserStatus(user.user_id, "active"),
     onSuccess: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ["object-admin", "users"] }),
-        client.invalidateQueries({ queryKey: authPermissionsQuery.queryKey }),
-      ])
+      await accessChanged(client)
     },
   })
   const [search, setSearch] = useState("")
@@ -115,6 +120,7 @@ export function UsersPanel({ permissions }: { permissions: string[] }) {
                 className="max-w-64 truncate text-left font-medium underline-offset-4 enabled:hover:underline"
                 disabled={
                   !permissions.includes("object:user:update") ||
+                  row.original.within_role_scope === false ||
                   row.original.status === "deleted" ||
                   enableMutation.isPending
                 }
@@ -191,7 +197,8 @@ export function UsersPanel({ permissions }: { permissions: string[] }) {
                 enableMutation.variables?.user_id === row.original.user_id
               }
               disabled={
-                !permissions.includes("object:user:update") ||
+                !permissions.includes("object:user:status") ||
+                row.original.within_role_scope === false ||
                 enableMutation.isPending ||
                 editor !== null
               }
@@ -261,7 +268,8 @@ export function UsersPanel({ permissions }: { permissions: string[] }) {
         emptyLabel={tx("暂无用户")}
         getRowId={(u) => u.user_id}
         renderRowActions={(user) =>
-          user.status !== "deleted" && (
+          user.status !== "deleted" &&
+          user.within_role_scope !== false && (
             <UserRowActions
               name={user.display_name || user.email || tx("用户")}
               permissions={permissions}
@@ -291,12 +299,7 @@ export function UsersPanel({ permissions }: { permissions: string[] }) {
           close={() => setEditor(null)}
           saved={async () => {
             setEditor(null)
-            await client.invalidateQueries({
-              queryKey: ["object-admin", "users"],
-            })
-            await client.invalidateQueries({
-              queryKey: authPermissionsQuery.queryKey,
-            })
+            await accessChanged(client)
           }}
         />
       )}
@@ -316,14 +319,10 @@ function UserDialog({
 
   const [name, setName] = useState(editor.user?.display_name || "")
   const [sub, setSub] = useState("")
-  const status =
-    editor.kind === "disable" || editor.user?.status === "disabled"
-      ? "disabled"
-      : "active"
   const [selected, setSelected] = useState(editor.user?.role_ids || [])
   const roles = useQuery({
-    queryKey: rbacQueryKeys.roles,
-    queryFn: listRoles,
+    queryKey: ["options", "user-roles"],
+    queryFn: listUserRoleOptions,
     enabled: editor.kind === "roles",
   })
   const mutation = useMutation({
@@ -332,10 +331,9 @@ function UserDialog({
       if (editor.kind === "roles")
         return assignUserRoles(editor.user!.user_id, selected)
       if (editor.kind === "delete") return deleteUser(editor.user!.user_id)
-      return updateUser(
-        { user_id: editor.user!.user_id, display_name: name },
-        status,
-      )
+      if (editor.kind === "disable")
+        return updateUserStatus(editor.user!.user_id, "disabled")
+      return updateUser({ user_id: editor.user!.user_id, display_name: name })
     },
     onSuccess: saved,
   })
@@ -422,7 +420,6 @@ function UserDialog({
                       className="flex items-center gap-3"
                     >
                       <Checkbox
-                        disabled={role.status !== "active"}
                         checked={selected.includes(role.role_id)}
                         onCheckedChange={(checked) =>
                           setSelected((current) =>
@@ -433,7 +430,7 @@ function UserDialog({
                         }
                       />
                       {role.role_name}
-                      {role.status !== "active" && tx("（已停用）")}
+                      {role.is_default ? tx("（默认）") : null}
                     </label>
                   ))}
                 </div>

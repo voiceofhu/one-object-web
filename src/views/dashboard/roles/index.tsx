@@ -5,10 +5,18 @@ import { useMemo, useState } from "react"
 import { toast } from "@/lib/toast"
 
 import { useTranslation } from "@/components/providers/language-context"
+import { Badge } from "@/components/ui/badge"
 import { Switch } from "@/components/ui/switch"
 import { authPermissionsQuery } from "@/views/dashboard/account/permissions-api"
-import { deleteRole, listRoles, updateRole, type IdentityRole } from "./api"
-import { listPermissions } from "@/views/dashboard/permissions/api"
+import { accessChanged } from "@/views/login/access-sync"
+import {
+  deleteRole,
+  listRolePermissionOptions,
+  listRoles,
+  setDefaultRole,
+  updateRoleStatus,
+  type IdentityRole,
+} from "./api"
 import { rbacQueryKeys } from "@/views/dashboard/query-keys"
 import { AdminErrorAlert } from "@/components/dashboard-state"
 import { ResourceTable } from "@/components/resource-table"
@@ -44,41 +52,40 @@ export function RolesPanel({
     "all" | "active" | "disabled"
   >("all")
   const roles = useQuery({ queryFn: listRoles, queryKey: rbacQueryKeys.roles })
-  const canListPermissions = accessPermissions.includes(
-    "object:permission:list",
-  )
-  const permissions = useQuery({
-    enabled: canListPermissions,
-    queryFn: listPermissions,
-    queryKey: rbacQueryKeys.permissions,
-  })
+  const access = useQuery(authPermissionsQuery)
+  const isSuperAdmin = access.data?.super_admin === true
   const canCreate = accessPermissions.includes("object:role:create")
   const canUpdate = accessPermissions.includes("object:role:update")
-  const canDelete = accessPermissions.includes("object:role:delete")
-  const canAssign =
-    canListPermissions && accessPermissions.includes("object:role:assign")
+  const canStatus = accessPermissions.includes("object:role:status")
+  const canDelete =
+    isSuperAdmin && accessPermissions.includes("object:role:delete")
+  const canAssign = accessPermissions.includes("object:role:assign")
+  const permissions = useQuery({
+    enabled: canAssign,
+    queryFn: listRolePermissionOptions,
+    queryKey: ["options", "role-permissions"],
+  })
   const statusMutation = useMutation({
     mutationFn: ({ role, enabled }: { role: IdentityRole; enabled: boolean }) =>
-      updateRole({ ...role, status: enabled ? "active" : "disabled" }),
+      updateRoleStatus(role.role_id, enabled ? "active" : "disabled"),
     onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: rbacQueryKeys.roles }),
-        queryClient.invalidateQueries({
-          queryKey: authPermissionsQuery.queryKey,
-        }),
-      ])
+      await accessChanged(queryClient)
+    },
+  })
+  const defaultMutation = useMutation({
+    mutationFn: (role: IdentityRole) => setDefaultRole(role.role_id),
+    onSuccess: async () => {
+      await accessChanged(queryClient)
+      toast.success(
+        locale === "zh-CN" ? "默认角色已更新" : "Default role updated",
+      )
     },
   })
   const removeMutation = useMutation({
     mutationFn: deleteRole,
     onSuccess: async () => {
       setDeletingRole(null)
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: rbacQueryKeys.roles }),
-        queryClient.invalidateQueries({
-          queryKey: authPermissionsQuery.queryKey,
-        }),
-      ])
+      await accessChanged(queryClient)
       toast.success(locale === "zh-CN" ? "角色已删除" : "Role deleted")
     },
   })
@@ -89,17 +96,15 @@ export function RolesPanel({
     onSuccess: async () => {
       bulkDeleting?.clearSelection()
       setBulkDeleting(null)
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: rbacQueryKeys.roles }),
-        queryClient.invalidateQueries({
-          queryKey: authPermissionsQuery.queryKey,
-        }),
-      ])
+      await accessChanged(queryClient)
       toast.success(locale === "zh-CN" ? "角色已删除" : "Roles deleted")
     },
   })
   const mutationError =
-    statusMutation.error ?? removeMutation.error ?? bulkRemoveMutation.error
+    statusMutation.error ??
+    defaultMutation.error ??
+    removeMutation.error ??
+    bulkRemoveMutation.error
   const filteredRoles = useMemo(() => {
     const keyword = search.trim().toLowerCase()
     return (roles.data ?? []).filter((role) => {
@@ -120,18 +125,29 @@ export function RolesPanel({
         header: locale === "zh-CN" ? "角色名称" : "Role",
         cell: ({ row }) => (
           <div className="min-w-0">
-            {canUpdate && !isSuperAdminRole(row.original) ? (
-              <button
-                type="button"
-                className="max-w-72 truncate text-left font-medium underline-offset-4 hover:underline"
-                title={row.original.role_name}
-                onClick={() => setEditor({ kind: "edit", role: row.original })}
-              >
-                {row.original.role_name}
-              </button>
-            ) : (
-              <span className="font-medium">{row.original.role_name}</span>
-            )}
+            <div className="flex items-center gap-1.5">
+              {canUpdate &&
+              !isSuperAdminRole(row.original) &&
+              row.original.within_role_scope !== false ? (
+                <button
+                  type="button"
+                  className="max-w-72 truncate text-left font-medium underline-offset-4 hover:underline"
+                  title={row.original.role_name}
+                  onClick={() =>
+                    setEditor({ kind: "edit", role: row.original })
+                  }
+                >
+                  {row.original.role_name}
+                </button>
+              ) : (
+                <span className="font-medium">{row.original.role_name}</span>
+              )}
+              {row.original.is_default ? (
+                <Badge variant="secondary">
+                  {locale === "zh-CN" ? "默认" : "Default"}
+                </Badge>
+              ) : null}
+            </div>
             {row.original.description ? (
               <p className="max-w-72 truncate text-xs text-muted-foreground">
                 {row.original.description}
@@ -171,7 +187,9 @@ export function RolesPanel({
               checked={row.original.status === "active"}
               disabled={
                 isSuperAdminRole(row.original) ||
-                !canUpdate ||
+                row.original.is_default === true ||
+                row.original.within_role_scope === false ||
+                !canStatus ||
                 statusMutation.isPending
               }
               onCheckedChange={(enabled) =>
@@ -187,7 +205,7 @@ export function RolesPanel({
         meta: { label: locale === "zh-CN" ? "状态" : "Status" },
       },
     ],
-    [canUpdate, locale, statusMutation],
+    [canStatus, canUpdate, locale, statusMutation],
   )
 
   return (
@@ -202,7 +220,7 @@ export function RolesPanel({
         emptyLabel={locale === "zh-CN" ? "暂无角色" : "No roles"}
         error={roles.error}
         getRowCanSelect={(role) =>
-          !isSuperAdminRole(role) && role.role_id !== "101"
+          !isSuperAdminRole(role) && !role.is_default && role.role_id !== "101"
         }
         getRowId={(role) => role.role_id}
         isBulkDeleting={bulkRemoveMutation.isPending}
@@ -214,24 +232,38 @@ export function RolesPanel({
                 setBulkDeleting({ clearSelection, roles: items })
             : undefined
         }
-        onCreate={
-          canCreate && canAssign
-            ? () => setEditor({ kind: "create" })
-            : undefined
-        }
+        onCreate={canCreate ? () => setEditor({ kind: "create" }) : undefined}
         onRefresh={() => roles.refetch()}
         onSearchChange={setSearch}
         onStatusFilterChange={setStatusFilter}
         renderRowActions={(role) => (
           <RoleRowActions
             canDelete={
-              canDelete && !isSuperAdminRole(role) && role.role_id !== "101"
+              canDelete &&
+              !isSuperAdminRole(role) &&
+              !role.is_default &&
+              role.role_id !== "101"
             }
-            canEdit={canUpdate && !isSuperAdminRole(role)}
-            canSetPermissions={canListPermissions}
+            canEdit={
+              canUpdate &&
+              !isSuperAdminRole(role) &&
+              role.within_role_scope !== false
+            }
+            canSetDefault={
+              isSuperAdmin &&
+              !isSuperAdminRole(role) &&
+              !role.is_default &&
+              role.status === "active"
+            }
+            canSetPermissions={
+              canAssign &&
+              !isSuperAdminRole(role) &&
+              role.within_role_scope !== false
+            }
             locale={locale}
             onDelete={() => setDeletingRole(role)}
             onEdit={() => setEditor({ kind: "edit", role })}
+            onSetDefault={() => defaultMutation.mutate(role)}
             onPermissions={() => setPermissionRole(role)}
           />
         )}

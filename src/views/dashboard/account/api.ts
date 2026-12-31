@@ -1,9 +1,15 @@
 import { ApiError, request } from "@/lib/http"
+import type { AuthPermissionRoute } from "./permissions-api"
 export type User = {
   picture?: string | null
   sub: string
   name?: string
   email?: string
+  user_id?: string
+  super_admin?: boolean
+  roles?: string[]
+  permissions?: string[]
+  menu?: AuthPermissionRoute[]
 }
 export async function getUser(signal?: AbortSignal) {
   try {

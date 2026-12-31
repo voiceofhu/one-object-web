@@ -32,9 +32,7 @@ export function UserRowActions({
 }) {
   const tx = useObjectTranslation()
   const canEdit = permissions.includes("object:user:update")
-  const canAssign =
-    permissions.includes("object:user:assign") &&
-    permissions.includes("object:role:list")
+  const canAssign = permissions.includes("object:user:assign")
   const canDelete = permissions.includes("object:user:delete")
   if (!canEdit && !canAssign && !canDelete) return null
   return (

@@ -53,7 +53,7 @@ const localNavigation: Record<string, { icon: LucideIcon; id: string }> = {
 }
 
 export function buildNavigationGroups(
-  access: AuthPermissions | undefined,
+  access: Pick<AuthPermissions, "routes"> | undefined,
 ): NavigationGroup[] {
   const seenItems = new Set<string>()
 

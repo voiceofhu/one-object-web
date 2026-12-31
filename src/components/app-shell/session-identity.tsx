@@ -3,10 +3,13 @@ import { useLocalAtom } from "@/hooks/use-local-atom"
 import { type UseQueryResult, useMutation } from "@tanstack/react-query"
 
 import {
+  CheckIcon,
   CircleUserRoundIcon,
   EllipsisVerticalIcon,
+  LanguagesIcon,
   LogInIcon,
   LogOutIcon,
+  SunMoonIcon,
   UsersRoundIcon,
 } from "lucide-react"
 
@@ -16,7 +19,9 @@ import { Link } from "react-router"
 
 import { toast } from "@/lib/toast"
 
-import { useTranslation } from "@/components/providers/language-context"
+import { useLanguage } from "@/components/providers/language-context"
+import { ThemeToggle } from "@/components/theme/theme-toggle"
+import type { Locale, MessageKey } from "@/local"
 
 import { DialogActionButton } from "@/components/ui/dialog-action-button"
 
@@ -26,6 +31,9 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 
@@ -61,9 +69,17 @@ const DefaultUserAvatar = lazy(async () => {
 
 type SessionQuery = UseQueryResult<AuthUser | null, Error>
 
+const localeOptions = [
+  { value: "zh-CN", labelKey: "language.zh" },
+  { value: "en-US", labelKey: "language.en" },
+] as const satisfies ReadonlyArray<{
+  value: Locale
+  labelKey: MessageKey
+}>
+
 export function SessionIdentity({ session }: { session: SessionQuery }) {
   const { isMobile } = useSidebar()
-  const { locale, t } = useTranslation()
+  const { locale, setLocale, t } = useLanguage()
   const [logoutDialogOpen, setLogoutDialogOpen] = useLocalAtom(false)
   const user = session.data
   const displayName = user?.display_name ?? t("session.signedOut")
@@ -142,6 +158,39 @@ export function SessionIdentity({ session }: { session: SessionQuery }) {
                 ) : null}
               </span>
             </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <div className="flex min-h-8 w-full items-center justify-between gap-2 px-2 py-1 text-sm select-none">
+              <span className="flex items-center gap-2">
+                <SunMoonIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                <span>{t("theme.switch")}</span>
+              </span>
+              <ThemeToggle />
+            </div>
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger className="min-h-8 [&>svg:last-child]:ml-1 [&>svg:last-child]:text-muted-foreground">
+                <LanguagesIcon aria-hidden="true" />
+                <span>{t("language.current")}</span>
+                <span className="ml-auto text-xs text-muted-foreground">
+                  {t(locale === "zh-CN" ? "language.zh" : "language.en")}
+                </span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent sideOffset={6} className="min-w-36">
+                {localeOptions.map((option) => (
+                  <DropdownMenuItem
+                    key={option.value}
+                    onSelect={() => setLocale(option.value)}
+                  >
+                    <span>{t(option.labelKey)}</span>
+                    {option.value === locale && (
+                      <CheckIcon
+                        aria-hidden="true"
+                        className="ml-auto size-3.5 text-primary"
+                      />
+                    )}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
             <DropdownMenuSeparator />
             {user ? (
               <>
