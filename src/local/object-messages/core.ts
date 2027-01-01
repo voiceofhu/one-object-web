@@ -378,6 +378,7 @@ export const core = {
   "暂无文件，可一次选择多个文件加入队列":
     "No files. Select multiple files to add them to the queue.",
   关闭: "Close",
+  复制: "Copy",
   "选择账户或存储桶以浏览文件。":
     "Choose an account or bucket to browse files.",
   选择厂商: "Select a provider",

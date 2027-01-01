@@ -17,7 +17,11 @@ import { useObjectTranslation } from "@/local/object"
 
 function AppToaster() {
   const tx = useObjectTranslation()
-  return <Toaster labels={{ dismiss: tx("关闭") }} />
+  return (
+    <Toaster
+      labels={{ dismiss: tx("关闭"), copy: tx("复制"), copied: tx("已复制") }}
+    />
+  )
 }
 
 if (startDevtoolsGuard()) {

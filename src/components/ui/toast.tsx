@@ -3,6 +3,7 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -19,6 +20,8 @@ import {
   type ExternalToast,
   type ToasterProps,
 } from "sonner"
+import { playToastRipple } from "@/components/liquid-glass/toast-ripple"
+import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 
 export type ToastType =
@@ -27,6 +30,7 @@ export type ToastType =
 export type ToastAction = {
   label: string
   onClick: () => void
+  dismissOnClick?: boolean
 }
 
 // sonner's own styling options don't reach a custom toast, so they're left out
@@ -48,6 +52,8 @@ export type ToastOptions = Omit<
 > & {
   description?: ReactNode
   action?: ToastAction
+  ripple?: boolean
+  copyText?: string | boolean
 }
 
 export type ToastPromiseMessages<T> = {
@@ -56,18 +62,35 @@ export type ToastPromiseMessages<T> = {
   error: ReactNode | ((error: unknown) => ReactNode)
 }
 
-export type ToastLabels = { dismiss: string }
+export type ToastLabels = {
+  dismiss: string
+  copy: string
+  copied: string
+}
 
-const DEFAULT_LABELS: ToastLabels = { dismiss: "Dismiss" }
+const DEFAULT_LABELS: ToastLabels = {
+  dismiss: "Dismiss",
+  copy: "Copy",
+  copied: "Copied",
+}
 
-// toasts render inside the Toaster tree, so its labels reach every card
-const ToastLabelsContext = createContext<ToastLabels>(DEFAULT_LABELS)
+const DEFAULT_DURATION: Record<ToastType, number> = {
+  default: 4000,
+  success: 4000,
+  info: 4000,
+  warning: 6000,
+  error: Infinity,
+  loading: Infinity,
+}
+
+const ToastContext = createContext({ labels: DEFAULT_LABELS, ripple: false })
 
 // card radius = tile radius + padding, so the corners stay concentric
 const PADDING = 10
 const TILE = 36
 const TILE_RADIUS = 11
 const CARD_RADIUS = TILE_RADIUS + PADDING
+const ACTION_RADIUS = 15
 
 const squircle = (width: number, height: number, radius: number) =>
   getSvgPath({ width, height, cornerRadius: radius, cornerSmoothing: 1 })
@@ -114,19 +137,7 @@ function Glyph({
   } as const
 
   if (type === "loading") {
-    return (
-      <svg
-        viewBox="0 0 24 24"
-        className="size-[18px] animate-spin motion-reduce:animate-none"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={2.75}
-        strokeLinecap="round"
-      >
-        <circle cx="12" cy="12" r="8" strokeOpacity={0.25} />
-        <path d="M12 4a8 8 0 0 1 8 8" />
-      </svg>
-    )
+    return <Spinner aria-hidden animating={!reduced} className="size-[18px]" />
   }
 
   return (
@@ -226,12 +237,103 @@ function useBoxSize<T extends HTMLElement>() {
   return [ref, size] as const
 }
 
+function ToastActionButton({ label, onClick }: ToastAction) {
+  const [ref, { width, height }] = useBoxSize<HTMLButtonElement>()
+  const outline =
+    width > 0 && height > 0 ? squircle(width, height, ACTION_RADIUS) : null
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      data-slot="toast-action"
+      onClick={onClick}
+      style={{ borderRadius: ACTION_RADIUS }}
+      className="group/action relative isolate h-9 shrink-0 cursor-pointer px-3.5 text-[13px] font-semibold text-black outline-none transition-transform focus-visible:ring-2 focus-visible:ring-ring/60 active:scale-95 motion-reduce:transition-none dark:text-white"
+    >
+      <span
+        aria-hidden
+        style={
+          outline
+            ? { clipPath: `path('${outline}')` }
+            : { borderRadius: ACTION_RADIUS }
+        }
+        className="pointer-events-none absolute inset-0 -z-10 bg-[#F4F4F9] transition-colors group-hover/action:bg-[#EDEDF3] motion-reduce:transition-none dark:bg-[#2C2C2E] dark:group-hover/action:bg-[#3A3A3C]"
+      />
+      {label}
+    </button>
+  )
+}
+
+function ToastCopyButton({
+  text,
+  labels,
+}: {
+  text: string
+  labels: ToastLabels
+}) {
+  const [copied, setCopied] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (timer.current) clearTimeout(timer.current)
+    }
+  }, [])
+
+  const handleCopy = () => {
+    void navigator.clipboard
+      ?.writeText(text)
+      .then(() => {
+        setCopied(true)
+        if (timer.current) clearTimeout(timer.current)
+        timer.current = setTimeout(() => setCopied(false), 1500)
+      })
+      .catch(() => {})
+  }
+
+  return (
+    <ToastActionButton
+      label={copied ? labels.copied : labels.copy}
+      onClick={handleCopy}
+    />
+  )
+}
+
+const toPlainText = (node: ReactNode) =>
+  typeof node === "string" || typeof node === "number" ? String(node) : ""
+
+const resolveCopyText = (
+  type: ToastType,
+  title: ReactNode,
+  description: ReactNode,
+  copyText: string | boolean | undefined,
+): string | null => {
+  if (copyText === false) return null
+  if (typeof copyText === "string") return copyText.trim() || null
+  if (copyText !== true && type !== "error") return null
+  const parts = [toPlainText(title), toPlainText(description)]
+    .map((part) => part.trim())
+    .filter(Boolean)
+  return parts.length ? parts.join("\n") : null
+}
+
+const isLongErrorText = (type: ToastType, description: ReactNode) => {
+  if (type !== "error" || !description) return false
+  if (typeof description === "string") {
+    return description.length > 48 || description.includes("\n")
+  }
+  return true
+}
+
 type ToastCardProps = Omit<ComponentProps<"div">, "title"> & {
   toastId: string | number
   type: ToastType
   title: ReactNode
   description?: ReactNode
   action?: ToastAction
+  ripple?: boolean
+  copyText?: string | boolean
   dismissible?: boolean
 }
 
@@ -241,16 +343,30 @@ export function ToastCard({
   title,
   description,
   action,
+  ripple,
+  copyText,
   dismissible = true,
   className,
   ...props
 }: ToastCardProps) {
   const [cardRef, { width, height }] = useBoxSize<HTMLDivElement>()
   const outline = width > 0 ? squircle(width, height, CARD_RADIUS) : null
-  const labels = useContext(ToastLabelsContext)
+  const { labels, ripple: defaultRipple } = useContext(ToastContext)
+  const shouldRipple = ripple ?? defaultRipple
+  const reduced = useReducedMotion()
+  const copyValue = resolveCopyText(type, title, description, copyText)
+  const assertive = type === "error" || type === "warning"
+  const expandedError = isLongErrorText(type, description)
+
+  useEffect(() => {
+    const card = cardRef.current
+    if (shouldRipple && card && !reduced) return playToastRipple(card)
+  }, [cardRef, shouldRipple, toastId, reduced])
 
   return (
     <div
+      role={assertive ? "alert" : "status"}
+      aria-live={assertive ? "assertive" : "polite"}
       data-slot="toast"
       data-type={type}
       {...props}
@@ -286,42 +402,60 @@ export function ToastCard({
           </svg>
         )}
         {/* sonner squeezes back toasts to the front one's height, so their content hides */}
-        <div className="flex min-w-0 flex-1 items-center gap-3 transition-opacity duration-300 group-data-[expanded=false]/toast:group-data-[front=false]/toast:opacity-0 motion-reduce:transition-none">
-          {type !== "default" && <ToastIcon type={type} />}
-          <div
-            className={cn(
-              "flex min-h-9 min-w-0 flex-1 flex-col justify-center",
-              type === "default" && "pl-1.5",
-            )}
-          >
-            <p
-              data-slot="toast-title"
-              className="text-sm font-semibold leading-5 tracking-[-0.01em] text-black dark:text-white"
+        <div className="flex min-w-0 flex-1 flex-col gap-2 transition-opacity duration-300 group-data-[expanded=false]/toast:group-data-[front=false]/toast:opacity-0 motion-reduce:transition-none">
+          <div className="flex min-w-0 items-center gap-3">
+            {type !== "default" && <ToastIcon type={type} />}
+            <div
+              className={cn(
+                "flex min-h-9 min-w-0 flex-1 flex-col justify-center",
+                type === "default" && "pl-1.5",
+              )}
             >
-              {title}
-            </p>
-            {description && (
-              <p
-                data-slot="toast-description"
-                className="text-[13px] font-medium leading-[18px] text-[#868593]"
+              <motion.p
+                key={type}
+                initial={reduced ? false : { opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.16 }}
+                data-slot="toast-title"
+                className="text-sm font-semibold leading-5 tracking-[-0.01em] text-black dark:text-white"
               >
-                {description}
-              </p>
+                {title}
+              </motion.p>
+              {description && !expandedError && (
+                <p
+                  data-slot="toast-description"
+                  className="break-words text-[13px] font-medium leading-[18px] text-[#868593]"
+                >
+                  {description}
+                </p>
+              )}
+            </div>
+            {(copyValue || action) && (
+              <div className="flex shrink-0 items-center gap-1.5">
+                {copyValue && (
+                  <ToastCopyButton text={copyValue} labels={labels} />
+                )}
+                {action && (
+                  <ToastActionButton
+                    label={action.label}
+                    onClick={() => {
+                      action.onClick()
+                      if (action.dismissOnClick !== false)
+                        sonner.dismiss(toastId)
+                    }}
+                  />
+                )}
+              </div>
             )}
           </div>
-          {action && (
-            <button
-              type="button"
-              data-slot="toast-action"
-              onClick={() => {
-                action.onClick()
-                sonner.dismiss(toastId)
-              }}
-              style={{ borderRadius: TILE_RADIUS }}
-              className="h-9 shrink-0 cursor-pointer bg-[#F4F4F9] px-3.5 text-[13px] font-semibold text-black outline-none transition-[background-color,transform] hover:bg-[#EDEDF3] focus-visible:ring-2 focus-visible:ring-[#FC4C01]/60 active:scale-95 motion-reduce:transition-none dark:bg-[#2C2C2E] dark:text-white dark:hover:bg-[#3A3A3C]"
+          {description && expandedError && (
+            <div
+              data-slot="toast-description"
+              onPointerDown={(event) => event.stopPropagation()}
+              className="max-h-36 overflow-y-auto rounded-[11px] bg-[#F4F4F9] px-2.5 py-2 text-xs leading-[18px] break-words whitespace-pre-wrap text-[#5C5B66] select-text dark:bg-[#2C2C2E] dark:text-[#AEAEB2]"
             >
-              {action.label}
-            </button>
+              {description}
+            </div>
           )}
         </div>
       </div>
@@ -332,7 +466,10 @@ export function ToastCard({
           data-slot="toast-close"
           onClick={() => sonner.dismiss(toastId)}
           // sits on the corner, outside the clipped card, so it never pushes the content around
-          className="absolute -left-1.5 -top-1.5 grid size-5 cursor-pointer place-items-center rounded-full bg-white text-[#868593] opacity-0 shadow-[0_0_0_1px_rgba(0,0,0,0.08)] outline-none transition-[opacity,color] hover:text-black focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-[#FC4C01]/60 group-hover/toast:opacity-100 motion-reduce:transition-none dark:bg-[#2C2C2E] dark:text-[#9B9AA7] dark:shadow-[0_0_0_1px_rgba(255,255,255,0.1)] dark:hover:text-white [@media(hover:none)]:hidden"
+          className={cn(
+            "absolute -left-1.5 -top-1.5 grid size-5 cursor-pointer place-items-center rounded-full bg-white text-[#868593] opacity-0 shadow-[0_0_0_1px_rgba(0,0,0,0.08)] outline-none transition-[opacity,color] hover:text-black focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/60 group-hover/toast:opacity-100 motion-reduce:transition-none dark:bg-[#2C2C2E] dark:text-[#9B9AA7] dark:shadow-[0_0_0_1px_rgba(255,255,255,0.1)] dark:hover:text-white [@media(hover:none)]:opacity-100",
+            type === "error" && "opacity-100",
+          )}
         >
           <svg
             viewBox="0 0 24 24"
@@ -351,10 +488,20 @@ export function ToastCard({
   )
 }
 
+const resolveDuration = (
+  type: ToastType,
+  duration: number | undefined,
+  hasAction: boolean,
+) => {
+  if (duration !== undefined) return duration
+  if (hasAction && DEFAULT_DURATION[type] < 6000) return 6000
+  return DEFAULT_DURATION[type]
+}
+
 function show(
   type: ToastType,
   title: ReactNode,
-  { description, action, ...options }: ToastOptions = {},
+  { description, action, ripple, copyText, ...options }: ToastOptions = {},
 ) {
   return sonner.custom(
     (id) => (
@@ -364,13 +511,15 @@ function show(
         title={title}
         description={description}
         action={action}
+        ripple={ripple}
+        copyText={copyText}
         dismissible={options.dismissible}
       />
     ),
-    // loading stays up until it is updated or dismissed
-    type === "loading"
-      ? { ...options, duration: options.duration ?? Infinity }
-      : options,
+    {
+      ...options,
+      duration: resolveDuration(type, options.duration, Boolean(action)),
+    },
   )
 }
 
@@ -386,15 +535,42 @@ function promise<T>(
     ...options,
     duration: Infinity,
   })
-  // same id swaps the content in place; duration is passed so the loading Infinity doesn't stick
-  const settle = (type: ToastType, title: ReactNode) =>
-    show(type, title, { ...options, id, duration: options.duration })
+  // same id swaps the content in place; duration is re-resolved so loading Infinity doesn't stick
+  const settle = (
+    type: ToastType,
+    title: ReactNode,
+    extra?: Partial<ToastOptions>,
+  ) =>
+    show(type, title, {
+      ...options,
+      ...extra,
+      id,
+      duration: options.duration,
+    })
 
-  const pending = typeof task === "function" ? task() : task
+  let pending: Promise<T>
+  try {
+    pending = typeof task === "function" ? task() : task
+  } catch (error) {
+    pending = Promise.reject(error)
+  }
   // catch after then, so a throwing success message still leaves the spinner
   pending
     .then((data) => settle("success", message(messages.success, data)))
-    .catch((error) => settle("error", message(messages.error, error)))
+    .catch((error) => {
+      const detail =
+        error instanceof Error
+          ? error.message
+          : typeof error === "string"
+            ? error
+            : undefined
+      settle("error", message(messages.error, error), {
+        description: options.description ?? detail,
+        copyText:
+          options.copyText ??
+          (error instanceof Error ? error.stack || error.message : detail),
+      })
+    })
   return pending
 }
 
@@ -419,6 +595,7 @@ export type RareToasterProps = Omit<
   "theme" | "richColors" | "invert" | "closeButton" | "icons"
 > & {
   labels?: Partial<ToastLabels>
+  ripple?: boolean
 }
 
 export function Toaster({
@@ -426,6 +603,8 @@ export function Toaster({
   gap = 10,
   toastOptions,
   labels,
+  ripple = false,
+  style,
   ...props
 }: RareToasterProps) {
   const mounted = useSyncExternalStore(
@@ -437,11 +616,19 @@ export function Toaster({
 
   // portaled so a z-index or transform on an ancestor can't trap or clip the stack
   return createPortal(
-    <ToastLabelsContext.Provider value={{ ...DEFAULT_LABELS, ...labels }}>
+    <ToastContext.Provider
+      value={{ labels: { ...DEFAULT_LABELS, ...labels }, ripple }}
+    >
       <Sonner
         position={position}
         gap={gap}
+        swipeDirections={[
+          "left",
+          "right",
+          position.startsWith("top") ? "top" : "bottom",
+        ]}
         {...props}
+        style={{ zIndex: 2147483000, ...style }}
         toastOptions={{
           unstyled: true,
           ...toastOptions,
@@ -451,7 +638,7 @@ export function Toaster({
           },
         }}
       />
-    </ToastLabelsContext.Provider>,
+    </ToastContext.Provider>,
     document.body,
   )
 }
